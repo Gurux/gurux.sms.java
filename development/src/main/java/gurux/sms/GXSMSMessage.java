@@ -1,36 +1,29 @@
-//
 // --------------------------------------------------------------------------
-//  Gurux Ltd
-// 
+// Gurux Ltd
 //
+// Copyright (c) Gurux Ltd.
 //
-// Filename:        $HeadURL$
+// This file is part of Gurux Device Framework.
 //
-// Version:         $Revision$,
-//                  $Date$
-//                  $Author$
+// Commit: $Format:%H$
+// Date:   $Format:%cI$
 //
-// Copyright (c) Gurux Ltd
+// This software is available under either of the following licenses:
 //
-//---------------------------------------------------------------------------
+// 1. GNU General Public License, version 2 only (GPL-2.0-only).
+//    See the LICENSE file included with this distribution.
 //
-//  DESCRIPTION
+// 2. A commercial license granted by Gurux Ltd under a separate written
+//    agreement. Use under this option requires a valid commercial license
+//    and is governed by the terms of that agreement.
 //
-// This file is a part of Gurux Device Framework.
+// If you have not obtained a commercial license from Gurux Ltd,
+// use of this software is governed by GPL-2.0-only.
 //
-// Gurux Device Framework is Open Source software; you can redistribute it
-// and/or modify it under the terms of the GNU General Public License 
-// as published by the Free Software Foundation; version 2 of the License.
-// Gurux Device Framework is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of 
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. 
-// See the GNU General Public License for more details.
+// Commercial licensing: https://www.gurux.fi/
 //
-// More information of Gurux products: http://www.gurux.org
-//
-// This code is licensed under the GNU General Public License v2. 
-// Full text may be retrieved at http://www.gnu.org/licenses/gpl-2.0.txt
-//---------------------------------------------------------------------------
+// SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
+// --------------------------------------------------------------------------
 
 package gurux.sms;
 
@@ -40,7 +33,7 @@ import gurux.sms.enums.MessageStatus;
 
 /**
  * This class implements SMS message to send.
- * 
+ *
  * @author Gurux Ltd.
  *
  */
@@ -80,7 +73,7 @@ public class GXSMSMessage {
 
     /**
      * Get SMS data to send.
-     * 
+     *
      * @return SMS Data.
      */
     public final String getData() {
@@ -89,7 +82,7 @@ public class GXSMSMessage {
 
     /**
      * Send SMS data to send.
-     * 
+     *
      * @param value
      *            SMS data.
      */
@@ -99,7 +92,7 @@ public class GXSMSMessage {
 
     /**
      * Gets phone number where SMS is send or received.
-     * 
+     *
      * @return Phone number.
      */
     public final String getPhoneNumber() {
@@ -108,7 +101,7 @@ public class GXSMSMessage {
 
     /**
      * Sets phone number where SMS is send or received.
-     * 
+     *
      * @param value
      *            Phone number.
      */
@@ -118,7 +111,7 @@ public class GXSMSMessage {
 
     /**
      * Get When SMS is send. This property is set only with read messages.
-     * 
+     *
      * @return Date time when message was send.
      */
     public final java.util.Date getTime() {
@@ -127,7 +120,7 @@ public class GXSMSMessage {
 
     /**
      * Set When SMS is send.
-     * 
+     *
      * @param value
      *            Date time value.
      */
@@ -138,7 +131,7 @@ public class GXSMSMessage {
     /**
      * Get used Service Center number. This property is set only with read
      * messages.
-     * 
+     *
      * @return Service Center number.
      */
     public final String getServiceCenterNumber() {
@@ -148,7 +141,7 @@ public class GXSMSMessage {
     /**
      * Set used Service Center number. This property is set only with read
      * messages.
-     * 
+     *
      * @param value
      *            Service Center number.
      */
@@ -158,7 +151,7 @@ public class GXSMSMessage {
 
     /**
      * Gets used code type with SMS data. 7 bit is default.
-     * 
+     *
      * @return Message code type.
      */
     public final MessageCodeType getCodeType() {
@@ -167,7 +160,7 @@ public class GXSMSMessage {
 
     /**
      * Sets used code type with SMS data. 7 bit is default.
-     * 
+     *
      * @param value
      *            Message code type.
      */
@@ -177,7 +170,7 @@ public class GXSMSMessage {
 
     /**
      * Gets SMS message status. This property is set only with read messages.
-     * 
+     *
      * @return Message status.
      */
     public final MessageStatus getStatus() {
@@ -186,7 +179,7 @@ public class GXSMSMessage {
 
     /**
      * Sets SMS message status. This property is set only with read messages.
-     * 
+     *
      * @param value
      *            Message status.
      */
@@ -196,9 +189,9 @@ public class GXSMSMessage {
 
     /**
      * Gets SMS Message index in the memory.
-     * 
+     *
      * This property is set only with read messages.
-     * 
+     *
      * @return Message index.
      */
     public final int getIndex() {
@@ -207,9 +200,9 @@ public class GXSMSMessage {
 
     /**
      * SMS Message index in the memory.
-     * 
+     *
      * This property is set only with read messages.
-     * 
+     *
      * @param value
      *            Message index.
      */
@@ -219,7 +212,7 @@ public class GXSMSMessage {
 
     /**
      * Gets SMS Message memory type.
-     * 
+     *
      * @return Memory type.
      */
     public final MemoryType getMemory() {
@@ -228,7 +221,7 @@ public class GXSMSMessage {
 
     /**
      * Sets SMS Message memory type.
-     * 
+     *
      * @param value
      *            Memory type.
      */
@@ -236,9 +229,15 @@ public class GXSMSMessage {
         memory = value;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final String toString() {
         return getPhoneNumber() + " : " + String.valueOf(getTime()) + " : "
                 + getData();
+    }
+    /** Creates an instance with the documented default settings. */
+    public GXSMSMessage() {
     }
 }

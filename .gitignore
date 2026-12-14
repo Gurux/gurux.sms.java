@@ -226,3 +226,8 @@ development/src/main/resources/.svn/wc.db-journal
 development/pom.xml.releaseBackup
 development/release.properties
 gurux.sms.example.java/dependency-reduced-pom.xml
+
+# Local tests may contain confidential data.
+/development/src/test/
+/.github/scripts/test-*.ps1
+gurux.sms.example.java/.project

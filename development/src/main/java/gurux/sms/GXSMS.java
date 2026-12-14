@@ -1,48 +1,39 @@
-//
 // --------------------------------------------------------------------------
-//  Gurux Ltd
-// 
+// Gurux Ltd
 //
+// Copyright (c) Gurux Ltd.
 //
-// Filename:        $HeadURL$
+// This file is part of Gurux Device Framework.
 //
-// Version:         $Revision$,
-//                  $Date$
-//                  $Author$
+// Commit: $Format:%H$
+// Date:   $Format:%cI$
 //
-// Copyright (c) Gurux Ltd
+// This software is available under either of the following licenses:
 //
-//---------------------------------------------------------------------------
+// 1. GNU General Public License, version 2 only (GPL-2.0-only).
+//    See the LICENSE file included with this distribution.
 //
-//  DESCRIPTION
+// 2. A commercial license granted by Gurux Ltd under a separate written
+//    agreement. Use under this option requires a valid commercial license
+//    and is governed by the terms of that agreement.
 //
-// This file is a part of Gurux Device Framework.
+// If you have not obtained a commercial license from Gurux Ltd,
+// use of this software is governed by GPL-2.0-only.
 //
-// Gurux Device Framework is Open Source software; you can redistribute it
-// and/or modify it under the terms of the GNU General Public License 
-// as published by the Free Software Foundation; version 2 of the License.
-// Gurux Device Framework is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of 
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. 
-// See the GNU General Public License for more details.
+// Commercial licensing: https://www.gurux.fi/
 //
-// More information of Gurux products: http://www.gurux.org
-//
-// This code is licensed under the GNU General Public License v2. 
-// Full text may be retrieved at http://www.gnu.org/licenses/gpl-2.0.txt
-//---------------------------------------------------------------------------
+// SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
+// --------------------------------------------------------------------------
 
 package gurux.sms;
 
-import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
+import gurux.common.GXMediaBase;
+
+import java.util.concurrent.CompletableFuture;
+
 import java.io.StringReader;
 import java.io.UnsupportedEncodingException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.List;
 
 import javax.swing.JFrame;
 import javax.xml.parsers.DocumentBuilder;
@@ -53,12 +44,7 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
-import gurux.common.GXSync;
-import gurux.common.GXSynchronousMediaBase;
-import gurux.common.IGXMedia;
 import gurux.common.IGXMediaListener;
-import gurux.common.MediaStateEventArgs;
-import gurux.common.PropertyChangedEventArgs;
 import gurux.common.ReceiveEventArgs;
 import gurux.common.ReceiveParameters;
 import gurux.common.TraceEventArgs;
@@ -67,7 +53,7 @@ import gurux.common.enums.TraceLevel;
 import gurux.common.enums.TraceTypes;
 import gurux.io.BaudRate;
 import gurux.io.Handshake;
-import gurux.io.NativeCode;
+import gurux.serial.GXSerial;
 import gurux.io.Parity;
 import gurux.io.StopBits;
 import gurux.sms.enums.AvailableMediaSettings;
@@ -80,7 +66,7 @@ import gurux.sms.enums.NetworkState;
  * The GXSMS component determines methods that make the communication possible
  * using serial port connection.
  */
-public class GXSMS implements IGXMedia, AutoCloseable {
+public class GXSMS extends GXMediaBase {
 
     /**
      * How long is waited before AT command is sent after connection is made.
@@ -95,27 +81,6 @@ public class GXSMS implements IGXMedia, AutoCloseable {
      * Initialized command wait time.
      */
     static final int INITIALIZE_COMMAND_WAIT_TIME = 3000;
-    /**
-     * Amount of default data bits.
-     */
-    static final int DEFAULT_DATA_BITS = 8;
-
-    /**
-     * Used baud rate.
-     */
-    private BaudRate baudRate = BaudRate.BAUD_RATE_9600;
-    /**
-     * Amount of data bits.
-     */
-    private int dataBits = DEFAULT_DATA_BITS;
-    /**
-     * Used stop bits.
-     */
-    private StopBits stopBits = StopBits.ONE;
-    /**
-     * Used parity.
-     */
-    private Parity parity = Parity.NONE;
 
     /**
      * How long connection can take.
@@ -126,11 +91,6 @@ public class GXSMS implements IGXMedia, AutoCloseable {
      * How long command reply can take.
      */
     private int commadWaitTime = INITIALIZE_COMMAND_WAIT_TIME;
-
-    /**
-     * Read buffer size.
-     */
-    static final int DEFUALT_READ_BUFFER_SIZE = 256;
 
     /**
      * PIN code.
@@ -146,50 +106,28 @@ public class GXSMS implements IGXMedia, AutoCloseable {
      */
     private String phoneNumber;
 
-    /**
-     * Serial port closing handle.
-     */
-    private long closing = 0;
-    /**
-     * Write timeout.
-     */
-    private int writeTimeout;
-    /**
-     * Read timeout.
-     */
-    private int readTimeout;
-    /**
-     * In modem initialized.
-     */
-    private static boolean initialized;
-    /**
-     * Read buffer size.
-     */
-    private int readBufferSize;
-    /**
-     * Receiver thread.
-     */
-    private GXReceiveThread receiver;
-    /**
-     * Serial port handle.
-     */
-    private int hWnd;
-    /**
-     * Serial port name.
-     */
-    private String portName;
-    /**
-     * Synchronous class.
-     */
-    private GXSynchronousMediaBase syncBase;
-    /**
-     * Bytes send.
-     */
-    private long bytesSend = 0;
-    /**
-     * Synchronous counter.
-     */
-    private int synchronous = 0;
+    /** The modem owns framing and synchronous replies. */
+    final ModemTransport transport = new ModemTransport();
+
+    /** Passes raw serial input to the modem session. */
+    final class ModemTransport extends GXSerial {
+        /** AT responses are consumed as soon as the driver returns them. */
+        @Override
+        protected boolean collectTrailingBytes() {
+            return false;
+        }
+
+        @Override
+        protected void onSerialData(final ReceiveBuffer buffer, final byte[] data) {
+            GXSMS.this.acceptInput(GXSMS.this.syncBase, null, data);
+        }
+
+        @Override
+        protected void onSerialError(final RuntimeException error) {
+            GXSMS.this.dispatchError(error);
+        }
+    }
+
     /**
      * Trace level.
      */
@@ -214,11 +152,6 @@ public class GXSMS implements IGXMedia, AutoCloseable {
      * Configurable settings.
      */
     private int configurableSettings;
-    /**
-     * Media listeners.
-     */
-    private List<IGXMediaListener> mediaListeners =
-            new ArrayList<IGXMediaListener>();
 
     /**
      * Lock serial port so only one command is send at the time.
@@ -248,15 +181,13 @@ public class GXSMS implements IGXMedia, AutoCloseable {
      */
     public GXSMS() {
         phoneNumber = "";
-        initialize();
-        readBufferSize = DEFUALT_READ_BUFFER_SIZE;
-        syncBase = new GXSynchronousMediaBase(readBufferSize);
+        syncBase = new ReceiveBuffer(getReadBufferSize());
         setConfigurableSettings(AvailableMediaSettings.ALL.getValue());
     }
 
     /**
      * Constructor.
-     * 
+     *
      * @param port
      *            Serial port.
      * @param baudRateValue
@@ -272,9 +203,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
             final int dataBitsValue, final Parity parityValue,
             final StopBits stopBitsValue) {
         phoneNumber = "";
-        initialize();
-        readBufferSize = DEFUALT_READ_BUFFER_SIZE;
-        syncBase = new GXSynchronousMediaBase(readBufferSize);
+        syncBase = new ReceiveBuffer(getReadBufferSize());
         setConfigurableSettings(AvailableMediaSettings.ALL.getValue());
         setPortName(port);
         setBaudRate(baudRateValue);
@@ -284,142 +213,17 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     }
 
     /**
-     * Returns synchronous class used to communicate synchronously.
-     * 
-     * @return Synchronous class.
-     */
-    final GXSynchronousMediaBase getSyncBase() {
-        return syncBase;
-    }
-
-    /**
-     * Get handle for closing.
-     * 
-     * @return Handle for closing.
-     */
-    final long getClosing() {
-        return closing;
-    }
-
-    /**
-     * Set handle for closing.
-     * 
-     * @param value
-     *            Handle for closing.
-     */
-    final void setClosing(final long value) {
-        closing = value;
-    }
-
-    /**
-     * Is Windows operating system.
-     * 
-     * @param os
-     *            Operating system name.
-     * @return True if Windows.
-     */
-    static boolean isWindows(final String os) {
-        return (os.indexOf("win") >= 0);
-    }
-
-    /**
-     * Is Mac operating system.
-     * 
-     * @param os
-     *            Operating system name.
-     * @return True if Mac.
-     */
-    static boolean isMac(final String os) {
-        return (os.indexOf("mac") >= 0);
-    }
-
-    /**
-     * Is Unix operating system.
-     * 
-     * @param os
-     *            Operating system name.
-     * @return True if Unix.
-     */
-    static boolean isUnix(final String os) {
-        return (os.indexOf("nix") >= 0 || os.indexOf("nux") >= 0
-                || os.indexOf("aix") >= 0);
-    }
-
-    /**
-     * Is Solaris operating system.
-     * 
-     * @param os
-     *            Operating system name.
-     * @return True if Solaris.
-     */
-    static boolean isSolaris(final String os) {
-        return (os.indexOf("sunos") >= 0);
-    }
-
-    /**
-     * Initialize Gurux serial port library.
-     */
-    static void initialize() {
-        if (!initialized) {
-            String path;
-            String os = System.getProperty("os.name").toLowerCase();
-            boolean is32Bit =
-                    System.getProperty("sun.arch.data.model").equals("32");
-            if (isWindows(os)) {
-                if (is32Bit) {
-                    path = "win32";
-                } else {
-                    path = "win64";
-                }
-            } else if (isUnix(os)) {
-                if (System.getProperty("os.arch").indexOf("arm") != -1) {
-                    if (is32Bit) {
-                        path = "arm32";
-                    } else {
-                        path = "arm64";
-                    }
-                } else {
-                    if (is32Bit) {
-                        path = "linux86";
-                    } else {
-                        path = "linux64";
-                    }
-                }
-            } else {
-                throw new RuntimeException("Invald operating system. " + os);
-            }
-            File file;
-            try {
-                file = File.createTempFile("gurux.serial.java", ".dll");
-            } catch (IOException e1) {
-                throw new RuntimeException(
-                        "Failed to load file. " + path + "/gurux.serial.java");
-            }
-            try (InputStream in = GXSMS.class.getResourceAsStream("/" + path
-                    + "/" + System.mapLibraryName("gurux.serial.java"))) {
-                Files.copy(in, file.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING);
-                System.load(file.getAbsolutePath());
-            } catch (Exception e) {
-                throw new RuntimeException("Failed to load file. " + path
-                        + "/gurux.serial.java" + e.toString());
-            }
-        }
-    }
-
-    /**
      * Gets an array of serial port names for the current computer.
-     * 
+     *
      * @return Collection of available serial ports.
      */
     public static String[] getPortNames() {
-        initialize();
-        return NativeCode.getPortNames();
+        return GXSerial.getPortNames();
     }
 
     /**
      * Get baud rates supported by given serial port.
-     * 
+     *
      * @param portName
      *            Name of serial port.
      * @return Collection of available baud rates.
@@ -433,7 +237,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Get SMS check interval.
-     * 
+     *
      * @return SMS check interval in seconds.
      */
     public final int getSMSCheckInterval() {
@@ -442,7 +246,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Set SMS check interval.
-     * 
+     *
      * @param value
      *            SMS check interval in seconds.
      */
@@ -450,19 +254,17 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         checkInterval = value;
     }
 
-    @Override
-    protected final void finalize() throws Throwable {
-        super.finalize();
-        if (isOpen()) {
-            close();
-        }
-    }
-
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final TraceLevel getTrace() {
         return trace;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final void setTrace(final TraceLevel value) {
         trace = value;
@@ -470,68 +272,54 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     }
 
     /**
-     * Notify that property has changed.
-     * 
-     * @param info
-     *            Name of changed property.
-     */
-    private void notifyPropertyChanged(final String info) {
-        for (IGXMediaListener listener : mediaListeners) {
-            listener.onPropertyChanged(this,
-                    new PropertyChangedEventArgs(info));
-        }
-    }
-
-    /**
      * Notify clients from error occurred.
-     * 
+     *
      * @param ex
      *            Occurred error.
      */
     final void notifyError(final RuntimeException ex) {
-        for (IGXMediaListener listener : mediaListeners) {
-            listener.onError(this, ex);
-            if (trace.ordinal() >= TraceLevel.ERROR.ordinal()) {
-                listener.onTrace(this,
-                        new TraceEventArgs(TraceTypes.ERROR, ex));
-            }
-        }
+        dispatchError(ex);
     }
 
     /**
      * Notify clients from new data received.
-     * 
+     *
      * @param e
      *            Received event argument.
      */
     final void notifyReceived(final ReceiveEventArgs e) {
-        for (IGXMediaListener listener : mediaListeners) {
-            listener.onReceived(this, e);
-        }
+        dispatchReceived(e);
     }
 
     /**
      * Notify clients from trace events.
-     * 
+     *
      * @param e
      *            Trace event argument.
      */
     final void notifyTrace(final TraceEventArgs e) {
-        for (IGXMediaListener listener : mediaListeners) {
-            listener.onTrace(this, e);
-        }
+        dispatchTrace(e);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final int getConfigurableSettings() {
         return configurableSettings;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final void setConfigurableSettings(final int value) {
         configurableSettings = value;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final boolean properties(final JFrame parent) {
         GXSettings dlg = new GXSettings(parent, true, this);
@@ -550,7 +338,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Sends SMS message asynchronously.
-     * 
+     *
      * @param msg
      *            SMS message to send.
      * @see IGXMediaListener#onReceived IGXMediaListener#onReceived
@@ -561,8 +349,26 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         send(msg, null);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final void send(final Object data, final String target) {
+        sendUnchecked(() -> executeWrite(() -> {
+            sendTransport(data, target);
+            return null;
+        }));
+    }
+
+    /**
+     * Writes one payload on the owning transport worker.
+     * @param data outgoing payload
+     * @param target optional destination
+     */
+    private void sendTransport(final Object data, final String target) {
+        if (!isOpen()) {
+            throw new IllegalStateException(GXMessages.get("MediaClosed"));
+        }
         if (data instanceof GXSMSMessage) {
             GXSMSMessage msg = (GXSMSMessage) data;
             synchronized (baseLock) {
@@ -581,43 +387,23 @@ public class GXSMS implements IGXMedia, AutoCloseable {
                     number = msg.getPhoneNumber();
                 }
                 if (number == null || number.equals("")) {
-                    throw new IllegalArgumentException("Invalid phone number.");
+                    throw new IllegalArgumentException(GXMessages.get("InvalidPhoneNumber"));
                 }
                 sendMessage(msg.getData(), number, msg.getCodeType());
             }
         } else if (data instanceof String) {
-            if (receiver == null || receiver.equals("")) {
-                throw new IllegalArgumentException(
-                        "Invalid receiver phone number.");
-            }
             GXSMSMessage msg = new GXSMSMessage();
             msg.setData(data.toString());
             msg.setPhoneNumber(target);
-            send(msg, null);
+            sendTransport(msg, null);
         } else {
-            throw new IllegalArgumentException("Invalid data to send");
-        }
-    }
-
-    /**
-     * Notify client from media state change.
-     * 
-     * @param state
-     *            New media state.
-     */
-    private void notifyMediaStateChange(final MediaState state) {
-        for (IGXMediaListener listener : mediaListeners) {
-            if (trace.ordinal() >= TraceLevel.ERROR.ordinal()) {
-                listener.onTrace(this,
-                        new TraceEventArgs(TraceTypes.INFO, state));
-            }
-            listener.onMediaStateChange(this, new MediaStateEventArgs(state));
+            throw new IllegalArgumentException(GXMessages.get("InvalidData"));
         }
     }
 
     /**
      * Get error from the string.
-     * 
+     *
      * @param reply
      *            Reply string from the modem.
      * @return Error string if exists.
@@ -634,18 +420,29 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /*
      * Open serial port and call to phone number.
      */
+
+    /**
+     * Acquires the transport on the lifecycle worker and publishes readiness.
+     * @throws Exception if configuration or connection acquisition fails
+     */
     @Override
-    public final void open() throws Exception {
-        close();
+    protected final void openTransport() throws Exception {
+        closeTransport();
+        syncBase = new ReceiveBuffer(getReadBufferSize());
+        syncBase.open();
+        syncBase.setTrace(trace);
         try {
-            if (portName == null || portName == "") {
+            if (getPortName() == null || getPortName().isEmpty()) {
                 throw new IllegalArgumentException(
-                        "Serial port is not selected.");
+                        GXMessages.get("PortNotSelected"));
             }
             synchronized (syncBase.getSync()) {
                 syncBase.resetLastPosition();
             }
             notifyMediaStateChange(MediaState.OPENING);
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException();
+            }
             if (trace.ordinal() >= TraceLevel.INFO.ordinal()) {
                 notifyTrace(new TraceEventArgs(TraceTypes.INFO,
                         "Settings: Port: " + this.getPortName() + " Baud Rate: "
@@ -654,26 +451,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
                                 + " Parity: " + getParity().toString()
                                 + " Stop Bits: " + getStopBits().toString()));
             }
-            long[] tmp = new long[1];
-            hWnd = NativeCode.openSerialPort(portName, tmp);
-            // If user has change values before open.
-            if (baudRate != BaudRate.BAUD_RATE_9600) {
-                setBaudRate(baudRate);
-            }
-            if (dataBits != DEFAULT_DATA_BITS) {
-                setDataBits(dataBits);
-            }
-            if (parity != Parity.NONE) {
-                setParity(parity);
-            }
-            if (stopBits != StopBits.ONE) {
-                setStopBits(stopBits);
-            }
-            closing = tmp[0];
-            receiver = new GXReceiveThread(this, hWnd);
-            setRtsEnable(true);
-            setDtrEnable(true);
-            receiver.start();
+            transport.open();
             // CHECKSTYLE:OFF
             Thread.sleep(100);
             // CHECKSTYLE:ON
@@ -693,11 +471,11 @@ public class GXSMS implements IGXMedia, AutoCloseable {
                         if (reply.compareToIgnoreCase("OK") != 0) {
                             reply = sendCommand("+++", "+++", true);
                             if (reply.equals("")) {
-                                throw new RuntimeException("Invalid reply.");
+                                throw new RuntimeException(GXMessages.get("InvalidReply"));
                             }
                             reply = sendCommand("AT\r", true);
                             if (reply.compareToIgnoreCase("OK") != 0) {
-                                throw new RuntimeException("Invalid reply.");
+                                throw new RuntimeException(GXMessages.get("InvalidReply"));
                             }
                         }
                     }
@@ -717,28 +495,25 @@ public class GXSMS implements IGXMedia, AutoCloseable {
                         reply = sendCommand("AT+CPIN?\r", false);
                         if (reply.contains("ERROR:")) {
                             throw new RuntimeException(
-                                    "Failed to read PIN code.\r\n"
-                                            + getError(reply));
+                                    GXMessages.get("PinReadFailed", getError(reply)));
                         }
                         // If PIN code is needed.
                         if (!reply.equals("+CPIN: READY")) {
                             if (pin == null || pin.equals("")) {
-                                throw new RuntimeException("PIN is needed.");
+                                throw new RuntimeException(GXMessages.get("PinRequired"));
                             }
                             reply = sendCommand(
                                     String.format("AT+CPIN=\"%1$s\"\r", pin),
                                     false);
                             if (!reply.equals("OK")) {
                                 throw new RuntimeException(
-                                        "Failed to set PIN code."
-                                                + getError(reply));
+                                        GXMessages.get("PinSetFailed", getError(reply)));
                             }
                             // Ask PIN Code again.
                             reply = sendCommand("AT+CPIN?\r", false);
                             if (!reply.equals("OK")) {
                                 throw new RuntimeException(
-                                        "Failed to set PIN code."
-                                                + getError(reply));
+                                        GXMessages.get("PinSetFailed", getError(reply)));
                             }
                         }
                     }
@@ -752,39 +527,50 @@ public class GXSMS implements IGXMedia, AutoCloseable {
                     }
                 }
             } catch (RuntimeException ex) {
-                close();
+                closeTransport();
                 throw ex;
             }
             notifyMediaStateChange(MediaState.OPEN);
         } catch (Exception ex) {
-            close();
+            closeTransport();
             throw ex;
         }
     }
 
     /**
      * Write bytes to the serial port.
-     * 
+     *
      * @param value
      *            Bytes to send.
      */
+    private void writeSerial(final byte[] value) {
+        try {
+            transport.send(value, null);
+        } catch (RuntimeException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new java.util.concurrent.CompletionException(ex);
+        }
+    }
+
+    /** Sends a modem command and updates protocol counters. */
     private void sendBytes(final byte[] value) {
         synchronized (baseLock) {
             if (trace == TraceLevel.VERBOSE) {
                 notifyTrace(new TraceEventArgs(TraceTypes.SENT, value));
             }
-            bytesSend += value.length;
             // Reset last position if Eop is used.
             synchronized (syncBase.getSync()) {
                 syncBase.resetLastPosition();
             }
-            NativeCode.write(hWnd, value, writeTimeout);
+            writeSerial(value);
+            addBytesSent(value.length);
         }
     }
 
     /**
      * Send command to the serial port.
-     * 
+     *
      * @param cmd
      *            Command to send.
      * @param throwError
@@ -797,7 +583,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Send command to the serial port.
-     * 
+     *
      * @param cmd
      *            Command to send.
      * @param eop
@@ -834,8 +620,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
             if (!receive(p)) {
                 if (throwError) {
                     throw new RuntimeException(
-                            "Failed to receive answer from the modem. "
-                                    + "Check serial port.");
+                            GXMessages.get("ModemNoAnswer"));
                 }
                 return "";
             }
@@ -871,70 +656,59 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         return reply;
     }
 
+    /** Releases transport resources, including a partially acquired connection. */
     @Override
-    public final void close() {
-        if (hWnd != 0) {
-            try {
+    protected final void closeTransport() {
+        syncBase.close();
+        SMSReceiveThread poller = smsReceiver;
+        smsReceiver = null;
+        if (poller != null) {
+            poller.interrupt();
+        }
+        boolean wasOpen = transport.isOpen();
+        try {
+            if (wasOpen) {
                 notifyMediaStateChange(MediaState.CLOSING);
-                if (smsReceiver != null) {
-                    receiver.interrupt();
-                    receiver = null;
-                }
-            } catch (RuntimeException ex) {
-                notifyError(ex);
-                throw ex;
+            }
+        } finally {
+            try {
+                transport.close();
             } finally {
-                if (receiver != null) {
-                    receiver.interrupt();
-                    receiver = null;
+                awaitReceiver(poller);
+                if (wasOpen) {
+                    resetBytesSent();
+                    notifyMediaStateChange(MediaState.CLOSED);
                 }
-                try {
-                    NativeCode.closeSerialPort(hWnd, closing);
-                } catch (java.lang.Exception e) {
-                    // Ignore all errors on close.
-                }
-                hWnd = 0;
-                notifyMediaStateChange(MediaState.CLOSED);
-                bytesSend = 0;
-                this.receiver.resetBytesReceived();
-                syncBase.resetReceivedSize();
             }
         }
     }
 
     /**
      * Used baud rate for communication. Can be changed without disconnecting.
-     * 
+     *
      * @return Used baud rate.
      */
     public final BaudRate getBaudRate() {
-        if (hWnd == 0) {
-            return baudRate;
-        }
-        return BaudRate.forValue(NativeCode.getBaudRate(hWnd));
+        return transport.getBaudRate();
     }
 
     /**
      * Set new baud rate.
-     * 
+     *
      * @param value
      *            New baud rate.
      */
     public final void setBaudRate(final BaudRate value) {
         boolean change = getBaudRate() != value;
         if (change) {
-            if (hWnd == 0) {
-                baudRate = value;
-            } else {
-                NativeCode.setBaudRate(hWnd, value.getValue());
-            }
+            transport.setBaudRate(value);
             notifyPropertyChanged("BaudRate");
         }
     }
 
     /**
      * Gets the phone number.
-     * 
+     *
      * @return Phone number.
      */
     public final String getPhoneNumber() {
@@ -943,7 +717,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Sets the phone number.
-     * 
+     *
      * @param value
      *            Phone number.
      */
@@ -958,7 +732,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Get PIN Code.
-     * 
+     *
      * @return PIN Code.
      */
     public final String getPINCode() {
@@ -967,7 +741,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Set PIN Code.
-     * 
+     *
      * @param value
      *            PIN Code.
      */
@@ -978,7 +752,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Gets how long (milliseconds) modem answer is waited when connection is
      * made.
-     * 
+     *
      * @return Wait time in milliseconds.
      */
     public final int getConnectionWaitTime() {
@@ -988,7 +762,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Sets how long (milliseconds) modem answer is waited when connection is
      * made.
-     * 
+     *
      * @param value
      *            Wait time in milliseconds.
      */
@@ -1003,7 +777,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Gets how long (milliseconds) modem answer is waited when command is send
      * for the modem.
-     * 
+     *
      * @return Wait time in milliseconds.
      */
     public final int getCommandWaitTime() {
@@ -1013,7 +787,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Sets how long (milliseconds) modem answer is waited when command is send
      * for the modem.
-     * 
+     *
      * @param value
      *            Wait time in milliseconds.
      */
@@ -1027,79 +801,106 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Get break state.
-     * 
+     *
      * @return True if the port is in a break state; otherwise, false.
      */
+    public final boolean isBreakState() {
+        return transport.getBreakState();
+    }
+
+    /**
+     * Returns the value using the legacy accessor.
+     * @return the same value as {@link #isBreakState()}
+     * @deprecated Use {@link #isBreakState()} instead.
+     */
+    @Deprecated
     public final boolean getBreakState() {
-        return NativeCode.getBreakState(hWnd);
+        return isBreakState();
     }
 
     /**
      * Set break state.
-     * 
+     *
      * @param value
      *            True if the port is in a break state; otherwise, false.
      */
     public final void setBreakState(final boolean value) {
         boolean change;
-        change = getBreakState() != value;
+        change = isBreakState() != value;
         if (change) {
-            NativeCode.setBreakState(hWnd, value);
+            transport.setBreakState(value);
             notifyPropertyChanged("BreakState");
         }
     }
 
     /**
      * Gets the number of bytes in the receive buffer.
-     * 
+     *
      * @return Amount of read bytes.
      */
     public final int getBytesToRead() {
-        return NativeCode.getBytesToRead(hWnd);
+        return transport.getBytesToRead();
     }
 
     /**
      * Gets the number of bytes in the send buffer.
-     * 
+     *
      * @return Amount of bytes to write in the send buffer.
      */
     public final int getBytesToWrite() {
-        return NativeCode.getBytesToWrite(hWnd);
+        return transport.getBytesToWrite();
     }
 
     /**
      * Gets the state of the Carrier Detect line for the port.
-     * 
+     *
      * @return Is Carrier Detect in holding state.
      */
+    public final boolean isCdHolding() {
+        return transport.getCDHolding();
+    }
+
+    /**
+     * Returns the value using the legacy accessor.
+     * @return the same value as {@link #isCdHolding()}
+     * @deprecated Use {@link #isCdHolding()} instead.
+     */
+    @Deprecated
     public final boolean getCDHolding() {
-        return NativeCode.getCDHolding(hWnd);
+        return isCdHolding();
     }
 
     /**
      * Gets the state of the Clear-to-Send line.
-     * 
+     *
      * @return Clear-to-Send state.
      */
+    public final boolean isCtsHolding() {
+        return transport.getCtsHolding();
+    }
+
+    /**
+     * Returns the value using the legacy accessor.
+     * @return the same value as {@link #isCtsHolding()}
+     * @deprecated Use {@link #isCtsHolding()} instead.
+     */
+    @Deprecated
     public final boolean getCtsHolding() {
-        return NativeCode.getCtsHolding(hWnd);
+        return isCtsHolding();
     }
 
     /**
      * Gets the standard length of data bits per byte.
-     * 
+     *
      * @return Amount of data bits.
      */
     public final int getDataBits() {
-        if (hWnd == 0) {
-            return dataBits;
-        }
-        return NativeCode.getDataBits(hWnd);
+        return transport.getDataBits();
     }
 
     /**
      * Sets the standard length of data bits per byte.
-     * 
+     *
      * @param value
      *            Amount of data bits.
      */
@@ -1107,43 +908,59 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         boolean change;
         change = getDataBits() != value;
         if (change) {
-            if (hWnd == 0) {
-                dataBits = value;
-            } else {
-                NativeCode.setDataBits(hWnd, value);
-            }
+            transport.setDataBits(value);
             notifyPropertyChanged("DataBits");
         }
     }
 
     /**
      * Gets the state of the Data Set Ready (DSR) signal.
-     * 
+     *
      * @return Is Data Set Ready set.
      */
+    public final boolean isDsrHolding() {
+        return transport.getDsrHolding();
+    }
+
+    /**
+     * Returns the value using the legacy accessor.
+     * @return the same value as {@link #isDsrHolding()}
+     * @deprecated Use {@link #isDsrHolding()} instead.
+     */
+    @Deprecated
     public final boolean getDsrHolding() {
-        return NativeCode.getDsrHolding(hWnd);
+        return isDsrHolding();
     }
 
     /**
      * Get is Data Terminal Ready (DTR) signal enabled.
-     * 
+     *
      * @return Is DTR enabled.
      */
+    public final boolean isDtrEnable() {
+        return transport.getDtrEnable();
+    }
+
+    /**
+     * Returns the value using the legacy accessor.
+     * @return the same value as {@link #isDtrEnable()}
+     * @deprecated Use {@link #isDtrEnable()} instead.
+     */
+    @Deprecated
     public final boolean getDtrEnable() {
-        return NativeCode.getDtrEnable(hWnd);
+        return isDtrEnable();
     }
 
     /**
      * Set is Data Terminal Ready (DTR) signal enabled.
-     * 
+     *
      * @param value
      *            Is DTR enabled.
      */
     public final void setDtrEnable(final boolean value) {
         boolean change;
-        change = getDtrEnable() != value;
-        NativeCode.setDtrEnable(hWnd, value);
+        change = isDtrEnable() != value;
+        transport.setDtrEnable(value);
         if (change) {
             notifyPropertyChanged("DtrEnable");
         }
@@ -1151,16 +968,16 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Gets the handshaking protocol for serial port transmission of data.
-     * 
+     *
      * @return Used handshake protocol.
      */
     public final Handshake getHandshake() {
-        return Handshake.values()[NativeCode.getHandshake(hWnd)];
+        return transport.getHandshake();
     }
 
     /**
      * Sets the handshaking protocol for serial port transmission of data.
-     * 
+     *
      * @param value
      *            Handshake protocol.
      */
@@ -1168,31 +985,31 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         boolean change;
         change = getHandshake() != value;
         if (change) {
-            NativeCode.setHandshake(hWnd, value.ordinal());
+            transport.setHandshake(value);
             notifyPropertyChanged("Handshake");
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final boolean isOpen() {
-        return hWnd != 0;
+        return transport.isOpen();
     }
 
     /**
      * Gets the parity-checking protocol.
-     * 
+     *
      * @return Used parity.
      */
     public final Parity getParity() {
-        if (hWnd == 0) {
-            return parity;
-        }
-        return Parity.values()[NativeCode.getParity(hWnd)];
+        return transport.getParity();
     }
 
     /**
      * Sets the parity-checking protocol.
-     * 
+     *
      * @param value
      *            Used parity.
      */
@@ -1200,11 +1017,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         boolean change;
         change = getParity() != value;
         if (change) {
-            if (hWnd == 0) {
-                parity = value;
-            } else {
-                NativeCode.setParity(hWnd, value.ordinal());
-            }
+            transport.setParity(value);
             notifyPropertyChanged("Parity");
         }
     }
@@ -1212,24 +1025,24 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Gets the port for communications, including but not limited to all
      * available COM ports.
-     * 
+     *
      * @return Used serial port
      */
     public final String getPortName() {
-        return portName;
+        return transport.getPortName();
     }
 
     /**
      * Sets the port for communications, including but not limited to all
      * available COM ports.
-     * 
+     *
      * @param value
      *            Used serial port.
      */
     public final void setPortName(final String value) {
         boolean change;
-        change = !value.equals(portName);
-        portName = value;
+        change = !value.equals(getPortName());
+        transport.setPortName(value);
         if (change) {
             notifyPropertyChanged("PortName");
         }
@@ -1237,16 +1050,16 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Gets the size of the serial port input buffer.
-     * 
+     *
      * @return Size of input buffer.
      */
     public final int getReadBufferSize() {
-        return readBufferSize;
+        return transport.getReadBufferSize();
     }
 
     /**
      * Sets the size of the serial port input buffer.
-     * 
+     *
      * @param value
      *            Size of input buffer.
      */
@@ -1254,7 +1067,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         boolean change;
         change = getReadBufferSize() != value;
         if (change) {
-            readBufferSize = value;
+            transport.setReadBufferSize(value);
             notifyPropertyChanged("ReadBufferSize");
         }
     }
@@ -1262,23 +1075,23 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Gets the number of milliseconds before a time-out occurs when a read
      * operation does not finish.
-     * 
+     *
      * @return Read timeout.
      */
     public final int getReadTimeout() {
-        return readTimeout;
+        return transport.getReadTimeout();
     }
 
     /**
      * Sets the number of milliseconds before a time-out occurs when a read
      * operation does not finish.
-     * 
+     *
      * @param value
      *            Read timeout.
      */
     public final void setReadTimeout(final int value) {
-        boolean change = readTimeout != value;
-        readTimeout = value;
+        boolean change = transport.getReadTimeout() != value;
+        transport.setReadTimeout(value);
         if (change) {
             notifyPropertyChanged("ReadTimeout");
         }
@@ -1287,24 +1100,34 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Gets a value indicating whether the Request to Send (RTS) signal is
      * enabled during serial communication.
-     * 
+     *
      * @return Is RTS enabled.
      */
+    public final boolean isRtsEnable() {
+        return transport.getRtsEnable();
+    }
+
+    /**
+     * Returns the value using the legacy accessor.
+     * @return the same value as {@link #isRtsEnable()}
+     * @deprecated Use {@link #isRtsEnable()} instead.
+     */
+    @Deprecated
     public final boolean getRtsEnable() {
-        return NativeCode.getRtsEnable(hWnd);
+        return isRtsEnable();
     }
 
     /**
      * Sets a value indicating whether the Request to Send (RTS) signal is
      * enabled during serial communication.
-     * 
+     *
      * @param value
      *            Is RTS enabled.
      */
     public final void setRtsEnable(final boolean value) {
         boolean change;
-        change = getRtsEnable() != value;
-        NativeCode.setRtsEnable(hWnd, value);
+        change = isRtsEnable() != value;
+        transport.setRtsEnable(value);
         if (change) {
             notifyPropertyChanged("RtsEnable");
         }
@@ -1312,19 +1135,16 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Gets the standard number of stop bits per byte.
-     * 
+     *
      * @return Used stop bits.
      */
     public final StopBits getStopBits() {
-        if (hWnd == 0) {
-            return stopBits;
-        }
-        return StopBits.values()[NativeCode.getStopBits(hWnd)];
+        return transport.getStopBits();
     }
 
     /**
      * Sets the standard number of stop bits per byte.
-     * 
+     *
      * @param value
      *            Used stop bits.
      */
@@ -1332,11 +1152,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         boolean change;
         change = getStopBits() != value;
         if (change) {
-            if (hWnd == 0) {
-                stopBits = value;
-            } else {
-                NativeCode.setStopBits(hWnd, value.ordinal());
-            }
+            transport.setStopBits(value);
             notifyPropertyChanged("StopBits");
         }
     }
@@ -1344,31 +1160,31 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Gets the number of milliseconds before a time-out occurs when a write
      * operation does not finish.
-     * 
+     *
      * @return Used time out.
      */
     public final int getWriteTimeout() {
-        return writeTimeout;
+        return transport.getWriteTimeout();
     }
 
     /**
      * Sets the number of milliseconds before a time-out occurs when a write
      * operation does not finish.
-     * 
+     *
      * @param value
      *            Used time out.
      */
     public final void setWriteTimeout(final int value) {
-        boolean change = writeTimeout != value;
+        boolean change = transport.getWriteTimeout() != value;
         if (change) {
-            writeTimeout = value;
+            transport.setWriteTimeout(value);
             notifyPropertyChanged("WriteTimeout");
         }
     }
 
     /**
      * Send message.
-     * 
+     *
      * @param message
      *            Message to send.
      * @param target
@@ -1376,11 +1192,11 @@ public class GXSMS implements IGXMedia, AutoCloseable {
      * @param type
      *            Message code type.
      */
-    private void sendMessage(final String message, final String target,
+    void sendMessage(final String message, final String target,
             final MessageCodeType type) {
         String receiver2 = target;
-        if (receiver == null || receiver.equals("")) {
-            throw new IllegalArgumentException("Invalid receiver");
+        if (receiver2 == null || receiver2.isEmpty()) {
+            throw new IllegalArgumentException(GXMessages.get("InvalidReceiver"));
         }
         // Remove spaces.
         receiver2 = receiver2.replace(" ", "").replace("-", "").replace("(", "")
@@ -1390,7 +1206,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         sendBytes(new byte[] { 26 });
         // CHECKSTYLE:ON
         // Code PDU.
-        String data = GXSMSPdu.code(target, message, type);
+        String data = GXSMSPdu.code(receiver2, message, type);
         long len = (data.length() / 2) - 1;
         String cmd;
         // Save SMS before send.
@@ -1404,7 +1220,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
                 sendCommand(cmd, new String(new char[] { (char) 0x20 }), false);
         // CHECKSTYLE:ON
         if (!reply.equals(">")) {
-            throw new RuntimeException("Short message send failed.");
+            throw new RuntimeException(GXMessages.get("SmsSendFailed"));
         }
         reply = sendCommand(data, "", false);
         // CHECKSTYLE:OFF
@@ -1412,31 +1228,13 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         // CHECKSTYLE:ON
         if (!reply.startsWith("+CMGW:")) {
             throw new RuntimeException(
-                    "Short message send failed.\r\n" + getError(reply));
+                    GXMessages.get("SmsSendFailedDetails", getError(reply)));
         }
     }
 
-    @Override
-    public final <T> boolean receive(final ReceiveParameters<T> args) {
-        return syncBase.receive(args);
-    }
-
-    @Override
-    public final long getBytesSent() {
-        return bytesSend;
-    }
-
-    @Override
-    public final long getBytesReceived() {
-        return receiver.getBytesReceived();
-    }
-
-    @Override
-    public final void resetByteCounters() {
-        bytesSend = 0;
-        receiver.resetBytesReceived();
-    }
-
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final String getSettings() {
         StringBuilder sb = new StringBuilder();
@@ -1459,36 +1257,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
             sb.append("</Interval>");
             sb.append(nl);
         }
-        if (portName != null && !portName.isEmpty()) {
-            sb.append("<Port>");
-            sb.append(portName);
-            sb.append("</Port>");
-            sb.append(nl);
-        }
-        if (baudRate != BaudRate.BAUD_RATE_9600) {
-            sb.append("<BaudRate>");
-            sb.append(String.valueOf(baudRate.getValue()));
-            sb.append("</BaudRate>");
-            sb.append(nl);
-        }
-        if (stopBits != StopBits.ONE) {
-            sb.append("<StopBits>");
-            sb.append(String.valueOf(stopBits.ordinal()));
-            sb.append("</StopBits>");
-            sb.append(nl);
-        }
-        if (parity != Parity.NONE) {
-            sb.append("<Parity>");
-            sb.append(String.valueOf(parity.ordinal()));
-            sb.append("</Parity>");
-            sb.append(nl);
-        }
-        if (dataBits != DEFAULT_DATA_BITS) {
-            sb.append("<DataBits>");
-            sb.append(String.valueOf(dataBits));
-            sb.append("</DataBits>");
-            sb.append(nl);
-        }
+        sb.append(transport.getSettings());
         if (initializeCommands != null && initializeCommands.length != 0) {
             sb.append("<Init>");
             for (String it : initializeCommands) {
@@ -1503,17 +1272,16 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         return sb.toString();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final void setSettings(final String value) {
         // Reset to default values.
         phoneNumber = "";
         pin = "";
         checkInterval = 0;
-        portName = "";
-        baudRate = BaudRate.BAUD_RATE_9600;
-        stopBits = StopBits.ONE;
-        parity = Parity.NONE;
-        dataBits = DEFAULT_DATA_BITS;
+        transport.setSettings("");
         initializeCommands = new String[0];
 
         if (value != null && !value.isEmpty()) {
@@ -1540,7 +1308,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
                 NodeList nList = doc.getChildNodes();
                 if (nList.getLength() != 1) {
                     throw new IllegalArgumentException(
-                            "Invalid XML root node.");
+                            GXMessages.get("InvalidXmlRoot"));
                 }
                 nList = nList.item(0).getChildNodes();
                 for (int pos = 0; pos < nList.getLength(); ++pos) {
@@ -1585,6 +1353,9 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final void copy(final Object target) {
         GXSMS tmp = (GXSMS) target;
@@ -1595,50 +1366,35 @@ public class GXSMS implements IGXMedia, AutoCloseable {
         setDataBits(tmp.getDataBits());
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final String getName() {
         return getPortName();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final String getMediaType() {
         return "SMS";
     }
 
-    @Override
-    public final Object getSynchronous() {
-        synchronized (this) {
-            int[] tmp = new int[] { synchronous };
-            GXSync obj = new GXSync(tmp);
-            synchronous = tmp[0];
-            return obj;
-        }
-    }
-
-    @Override
-    public final boolean getIsSynchronous() {
-        synchronized (this) {
-            return synchronous != 0;
-        }
-    }
-
-    @Override
-    public final void resetSynchronousBuffer() {
-        synchronized (syncBase.getSync()) {
-            syncBase.resetReceivedSize();
-        }
-    }
-
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public final void validate() {
         if (getPortName() == null || getPortName().length() == 0) {
-            throw new RuntimeException("Invalid port name.");
+            throw new RuntimeException(GXMessages.get("InvalidPortName"));
         }
     }
 
     /**
      * Get modem initial settings.
-     * 
+     *
      * @return Initialize commands.
      */
     public final String[] getInitializeCommands() {
@@ -1647,7 +1403,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Set modem initial settings.
-     * 
+     *
      * @param value
      *            Initialize commands.
      */
@@ -1657,6 +1413,8 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * End of packet is not used with SMS.
+     *
+     * @return End of packet is not used with SMS.
      */
     @Override
     public final Object getEop() {
@@ -1665,24 +1423,16 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * End of packet is not used with SMS.
+     *
+     * @param value value
      */
     @Override
     public final void setEop(final Object value) {
     }
 
-    @Override
-    public final void addListener(final IGXMediaListener listener) {
-        mediaListeners.add(listener);
-    }
-
-    @Override
-    public final void removeListener(final IGXMediaListener listener) {
-        mediaListeners.remove(listener);
-    }
-
     /**
      * Test is modem available.
-     * 
+     *
      * @return True, if modem is working.
      */
     public final boolean test() {
@@ -1699,17 +1449,27 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Gets are messages removed after read from the SIM or phone memory.
      * Default is false.
-     * 
+     *
      * @return Is auto delete used.
      */
-    public final boolean getAutoDelete() {
+    public final boolean isAutoDelete() {
         return autoDelete;
+    }
+
+    /**
+     * Returns the value using the legacy accessor.
+     * @return the same value as {@link #isAutoDelete()}
+     * @deprecated Use {@link #isAutoDelete()} instead.
+     */
+    @Deprecated
+    public final boolean getAutoDelete() {
+        return isAutoDelete();
     }
 
     /**
      * Sets are messages removed after read from the SIM or phone memory.
      * Default is false.
-     * 
+     *
      * @param value
      *            Is auto delete used.
      */
@@ -1719,7 +1479,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Get used memory type. Default value is MemoryType.SIM.
-     * 
+     *
      * @return Used memory type.
      */
     public final MemoryType getMemory() {
@@ -1728,7 +1488,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Sets used memory type.
-     * 
+     *
      * @param value
      *            Used memory type.
      */
@@ -1738,7 +1498,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Delete message from give index.
-     * 
+     *
      * @param index
      *            Index where message is removed.
      * @return Delete command to send to the modem.
@@ -1751,15 +1511,14 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Delete SMS from the selected index.
-     * 
+     *
      * @param index
      *            Index where message is removed.
      */
     public final void delete(final int index) {
         String reply = deleteMessage(index);
         if (!reply.equals("OK")) {
-            throw new RuntimeException(String.format(
-                    "Delete failed from index %1$s.\r\n%2$s", index, reply));
+            throw new RuntimeException(GXMessages.get("SmsDeleteFailed", index, reply));
         }
     }
 
@@ -1776,9 +1535,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
             for (int pos = 1; pos != info.getMaximum() + 1; ++pos) {
                 String reply = deleteMessage(pos);
                 if (!reply.equals("OK")) {
-                    throw new RuntimeException(String.format(
-                            "Delete failed from index %1$s.\r\n%2$s", pos,
-                            reply));
+                    throw new RuntimeException(GXMessages.get("SmsDeleteFailed", pos, reply));
                 }
             }
         }
@@ -1786,7 +1543,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Read all messages from the selected memory.
-     * 
+     *
      * @return Collection of SMS messages from the device.
      */
     public final GXSMSMessage[] read() {
@@ -1849,7 +1606,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Returns used and maximum SMS capacity.
-     * 
+     *
      * @return SMS memory info class where information is filled.
      */
     public final GXSMSMemoryInfo getMemoryCapacity() {
@@ -1865,11 +1622,11 @@ public class GXSMS implements IGXMedia, AutoCloseable {
             }
             int ret = reply.lastIndexOf("\"SM\",");
             if (ret == -1) {
-                throw new RuntimeException("ReadSMSCapacity failed.");
+                throw new RuntimeException(GXMessages.get("SmsCapacityFailed"));
             }
             String[] results = reply.split(",");
             if (results.length != expectedArraySize) {
-                throw new RuntimeException("ReadSMSCapacity failed.");
+                throw new RuntimeException(GXMessages.get("SmsCapacityFailed"));
             }
             GXSMSMemoryInfo info = new GXSMSMemoryInfo();
             info.setCount(Integer.parseInt(results[1]));
@@ -1880,7 +1637,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Returns network state.
-     * 
+     *
      * @return Network state.
      */
     public final NetworkState getNetworkState() {
@@ -1892,17 +1649,17 @@ public class GXSMS implements IGXMedia, AutoCloseable {
             reply = sendCommand("AT+CREG?\r", false);
             if (reply.startsWith("ERROR:")) {
                 throw new RuntimeException(
-                        "GetNetworkState failed:\r\n" + getError(reply));
+                        GXMessages.get("NetworkStateFailedDetails", getError(reply)));
             }
 
             int ret = reply.lastIndexOf("+CREG:");
             if (ret == -1) {
-                throw new RuntimeException("GetNetworkState failed.");
+                throw new RuntimeException(GXMessages.get("NetworkStateFailed"));
             }
             String[] results = reply.split(",|:");
             // CHECKSTYLE:OFF
             if (results.length != 3) {
-                throw new RuntimeException("GetSignalQuality failed.");
+                throw new RuntimeException(GXMessages.get("SignalQualityFailed"));
             }
             // CHECKSTYLE:ON
             return NetworkState.forValue(Integer.parseInt(results[2]));
@@ -1912,7 +1669,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     /**
      * Returns received signal strength indication (RSSI) and channel bit error
      * rate (BER).
-     * 
+     *
      * @return Signal quality information.
      */
     public final GXSMSSignalQualityInfo getSignalQuality() {
@@ -1927,16 +1684,16 @@ public class GXSMS implements IGXMedia, AutoCloseable {
             reply = sendCommand("AT+CSQ\r", false);
             if (reply.contains("ERROR:")) {
                 throw new RuntimeException(
-                        "GetSignalQuality failed:\r\n" + getError(reply));
+                        GXMessages.get("SignalQualityFailedDetails", getError(reply)));
             }
 
             int ret = reply.lastIndexOf("CSQ:");
             if (ret == -1) {
-                throw new RuntimeException("GetSignalQuality failed.");
+                throw new RuntimeException(GXMessages.get("SignalQualityFailed"));
             }
             String[] results = reply.split(",|:");
             if (results.length != expectedArraySize) {
-                throw new RuntimeException("GetSignalQuality failed.");
+                throw new RuntimeException(GXMessages.get("SignalQualityFailed"));
             }
             info.setRssi(Integer.parseInt(results[1].trim()));
             info.setBer(Integer.parseInt(results[2].trim()));
@@ -1946,7 +1703,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Returns battery charge level and average power consumption.
-     * 
+     *
      * @return Info class where battery capacity and average power consumption
      *         are filled. Null is returned if
      */
@@ -1961,16 +1718,16 @@ public class GXSMS implements IGXMedia, AutoCloseable {
             }
             reply = sendCommand("AT^SBC?\r", false);
             if (reply.equals("")) {
-                throw new RuntimeException("GetBatteryCharge failed.");
+                throw new RuntimeException(GXMessages.get("BatteryChargeFailed"));
             }
 
             int ret = reply.lastIndexOf("SBC:");
             if (ret == -1) {
-                throw new RuntimeException("GetBatteryCharge failed.");
+                throw new RuntimeException(GXMessages.get("BatteryChargeFailed"));
             }
             String[] results = reply.split(",|:");
             if (results.length != expectedArraySize) {
-                throw new RuntimeException("GetBatteryCharge failed.");
+                throw new RuntimeException(GXMessages.get("BatteryChargeFailed"));
             }
             // CHECKSTYLE:OFF
             info.setBatteryCapacity(Integer.parseInt(results[2]));
@@ -1982,7 +1739,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Return all available information from the modem.
-     * 
+     *
      * @return String array of modem settings.
      */
     public final String[] getInfo() {
@@ -2021,7 +1778,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Get amount of sent messages.
-     * 
+     *
      * @return Amount of sent messages.
      */
     public final int getMessagesSent() {
@@ -2030,7 +1787,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Set amount of messages sent.
-     * 
+     *
      * @param value
      *            Amount of sent messages.
      */
@@ -2040,7 +1797,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Gets amount of received messages.
-     * 
+     *
      * @return Amount of received messages.
      */
     public final int getMessagesReceived() {
@@ -2049,7 +1806,7 @@ public class GXSMS implements IGXMedia, AutoCloseable {
 
     /**
      * Sets amount of received messages.
-     * 
+     *
      * @param value
      *            Amount of received messages.
      */
@@ -2063,5 +1820,140 @@ public class GXSMS implements IGXMedia, AutoCloseable {
     public final void resetMessageCounters() {
         setMessagesReceived(0);
         setMessagesSent(0);
+    }
+
+    /**
+     * Sends an SMS by decoding UTF-8 bytes, matching the C# media contract.
+     * @param data UTF-8 message text; captured before queuing the operation
+     * @param receiver destination phone number, or null to use the configured number
+     * @return future completing with null after modem acceptance, or exceptionally
+     * if the media is closed, the receiver is invalid or the modem rejects sending
+     * @throws NullPointerException if data is null
+     */
+    @Override
+    public final CompletableFuture<Void> sendAsync(final byte[] data, final String receiver) {
+        final GXSMSMessage message = new GXSMSMessage();
+        message.setData(new String(data, java.nio.charset.StandardCharsets.UTF_8));
+        message.setPhoneNumber(receiver);
+        return executeWrite(() -> {
+            sendTransport(message, null);
+            return null;
+        });
+    }
+
+    /**
+     * Serializes modem commands with sends. A closed connection fails before modem access.
+     * @param <T> modem response type
+     * @param command blocking modem operation
+     * @return cancellable future carrying the response or the command failure
+     */
+    private <T> CompletableFuture<T> modemAsync(final java.util.concurrent.Callable<T> command) {
+        return executeWrite(() -> {
+            if (!isOpen()) {
+                throw new IllegalStateException(GXMessages.get("MediaClosed"));
+            }
+            return command.call();
+        });
+    }
+
+    /**
+     * Queues {@link #read()} on the media worker.
+     * Cancelling queued work prevents execution. Interrupting active work closes
+     * the connection and cannot undo commands already accepted by the modem.
+     * @return future completing with messages held in the selected storage,
+     * or exceptionally if closed, rejected or the modem command fails
+     */
+    public final CompletableFuture<GXSMSMessage[]> readAsync() {
+        return modemAsync(this::read);
+    }
+
+    /**
+     * Queues {@link #delete(int)} on the media worker.
+     * Cancelling queued work prevents execution. Interrupting active work closes
+     * the connection and cannot undo commands already accepted by the modem.
+     * @param index message slot to remove
+     * @return future completing with null after removing one message,
+     * or exceptionally if closed, rejected or the modem command fails
+     */
+    public final CompletableFuture<Void> deleteAsync(final int index) {
+        return modemAsync(() -> {
+            delete(index);
+            return null;
+        });
+    }
+
+    /**
+     * Queues {@link #deleteAll()} on the media worker.
+     * Cancelling queued work prevents execution. Interrupting active work closes
+     * the connection and cannot undo commands already accepted by the modem.
+     * @return future completing with null after clearing message storage,
+     * or exceptionally if closed, rejected or the modem command fails
+     */
+    public final CompletableFuture<Void> deleteAllAsync() {
+        return modemAsync(() -> {
+            deleteAll();
+            return null;
+        });
+    }
+
+    /**
+     * Queues {@link #getSignalQuality()} on the media worker.
+     * Cancelling queued work prevents execution. Interrupting active work closes
+     * the connection and cannot undo commands already accepted by the modem.
+     * @return future completing with signal strength and bit error rate,
+     * or exceptionally if closed, rejected or the modem command fails
+     */
+    public final CompletableFuture<GXSMSSignalQualityInfo> getSignalQualityAsync() {
+        return modemAsync(this::getSignalQuality);
+    }
+
+    /**
+     * Queues {@link #getBatteryCharge()} on the media worker.
+     * Cancelling queued work prevents execution. Interrupting active work closes
+     * the connection and cannot undo commands already accepted by the modem.
+     * @return future completing with battery capacity and power consumption,
+     * or exceptionally if closed, rejected or the modem command fails
+     */
+    public final CompletableFuture<GXSMSBatteryInfo> getBatteryChargeAsync() {
+        return modemAsync(this::getBatteryCharge);
+    }
+
+    /**
+     * Queues {@link #getNetworkState()} on the media worker.
+     * Cancelling queued work prevents execution. Interrupting active work closes
+     * the connection and cannot undo commands already accepted by the modem.
+     * @return future completing with modem registration state,
+     * or exceptionally if closed, rejected or the modem command fails
+     */
+    public final CompletableFuture<NetworkState> getNetworkStateAsync() {
+        return modemAsync(this::getNetworkState);
+    }
+
+    /**
+     * Queues {@link #getInfo()} on the media worker.
+     * Cancelling queued work prevents execution. Interrupting active work closes
+     * the connection and cannot undo commands already accepted by the modem.
+     * @return future completing with modem identification details,
+     * or exceptionally if closed, rejected or the modem command fails
+     */
+    public final CompletableFuture<String[]> getInfoAsync() {
+        return modemAsync(this::getInfo);
+    }
+
+    /**
+     * Queues {@link #getMemoryCapacity()} on the media worker.
+     * Cancelling queued work prevents execution. Interrupting active work closes
+     * the connection and cannot undo commands already accepted by the modem.
+     * @return future completing with used and total message slots,
+     * or exceptionally if closed, rejected or the modem command fails
+     */
+    public final CompletableFuture<GXSMSMemoryInfo> getMemoryCapacityAsync() {
+        return modemAsync(this::getMemoryCapacity);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    protected final String mediaMessage(final String key) {
+        return GXMessages.get(key);
     }
 }

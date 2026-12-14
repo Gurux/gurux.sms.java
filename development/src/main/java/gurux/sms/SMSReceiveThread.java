@@ -1,34 +1,29 @@
-//
 // --------------------------------------------------------------------------
-//  Gurux Ltd
-// 
+// Gurux Ltd
 //
+// Copyright (c) Gurux Ltd.
 //
-// Filename:        $HeadURL$
+// This file is part of Gurux Device Framework.
 //
-// Version:         $Revision$,
-//                  $Date$
-//                  $Author$
+// Commit: $Format:%H$
+// Date:   $Format:%cI$
 //
-// Copyright (c) Gurux Ltd
+// This software is available under either of the following licenses:
 //
-//---------------------------------------------------------------------------
+// 1. GNU General Public License, version 2 only (GPL-2.0-only).
+//    See the LICENSE file included with this distribution.
 //
-//  DESCRIPTION
+// 2. A commercial license granted by Gurux Ltd under a separate written
+//    agreement. Use under this option requires a valid commercial license
+//    and is governed by the terms of that agreement.
 //
-// This file is a part of Gurux Device Framework.
+// If you have not obtained a commercial license from Gurux Ltd,
+// use of this software is governed by GPL-2.0-only.
 //
-// Gurux Device Framework is Open Source software; you can redistribute it
-// and/or modify it under the terms of the GNU General Public License 
-// as published by the Free Software Foundation; version 2 of the License.
-// Gurux Device Framework is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of 
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. 
-// See the GNU General Public License for more details.
+// Commercial licensing: https://www.gurux.fi/
 //
-// This code is licensed under the GNU General Public License v2. 
-// Full text may be retrieved at http://www.gnu.org/licenses/gpl-2.0.txt
-//---------------------------------------------------------------------------
+// SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
+// --------------------------------------------------------------------------
 
 package gurux.sms;
 
@@ -45,7 +40,7 @@ class SMSReceiveThread extends Thread {
     /**
      * Parent component.
      */
-    private GXSMS parentMedia;
+    private final GXSMS parentMedia;
 
     /**
      * Constructor.
@@ -60,29 +55,41 @@ class SMSReceiveThread extends Thread {
     /**
      * Check are there new SMSs.
      * 
-     * @throws InterruptedException
+     * Stops on interruption without reporting intentional shutdown as an error.
      */
     public final void receive() {
         try {
             do {
-                for (GXSMSMessage it : parentMedia.read()) {
-                    if (it.getStatus() == MessageStatus.NOT_READ) {
-                        try {
-                            parentMedia.notifyReceived(new ReceiveEventArgs(it,
-                                    it.getPhoneNumber()));
-                        } catch (RuntimeException ex) {
-                            parentMedia.notifyError(ex);
-                        }
-                    }
-                }
+                pollOnce();
                 // CHECKSTYLE:OFF
-                Thread.sleep(parentMedia.getSMSCheckInterval() * 1000);
+                java.util.concurrent.TimeUnit.SECONDS.sleep(parentMedia.getSMSCheckInterval());
                 // CHECKSTYLE:ON
             } while (!Thread.currentThread().isInterrupted());
         } catch (RuntimeException ex) {
-            parentMedia.notifyError(ex);
+            if (!Thread.currentThread().isInterrupted()) {
+                parentMedia.notifyError(ex);
+            }
         } catch (InterruptedException e) {
-            parentMedia.notifyError(new RuntimeException(e.getMessage()));
+            Thread.currentThread().interrupt();
+        }
+    }
+    /** {@inheritDoc} */
+    @Override
+    public final void run() {
+        receive();
+    }
+
+    /** Polls and dispatches unread messages once; package visibility permits driver-free tests. */
+    void pollOnce() {
+        for (GXSMSMessage it : parentMedia.read()) {
+            if (it.getStatus() == MessageStatus.NOT_READ) {
+                try {
+                    parentMedia.notifyReceived(new ReceiveEventArgs(it,
+                            it.getPhoneNumber()));
+                } catch (RuntimeException ex) {
+                    parentMedia.notifyError(ex);
+                }
+            }
         }
     }
 }

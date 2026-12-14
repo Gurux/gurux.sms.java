@@ -1,36 +1,29 @@
-//
 // --------------------------------------------------------------------------
-//  Gurux Ltd
-// 
+// Gurux Ltd
 //
+// Copyright (c) Gurux Ltd.
 //
-// Filename:        $HeadURL$
+// This file is part of Gurux Device Framework.
 //
-// Version:         $Revision$,
-//                  $Date$
-//                  $Author$
+// Commit: $Format:%H$
+// Date:   $Format:%cI$
 //
-// Copyright (c) Gurux Ltd
+// This software is available under either of the following licenses:
 //
-//---------------------------------------------------------------------------
+// 1. GNU General Public License, version 2 only (GPL-2.0-only).
+//    See the LICENSE file included with this distribution.
 //
-//  DESCRIPTION
+// 2. A commercial license granted by Gurux Ltd under a separate written
+//    agreement. Use under this option requires a valid commercial license
+//    and is governed by the terms of that agreement.
 //
-// This file is a part of Gurux Device Framework.
+// If you have not obtained a commercial license from Gurux Ltd,
+// use of this software is governed by GPL-2.0-only.
 //
-// Gurux Device Framework is Open Source software; you can redistribute it
-// and/or modify it under the terms of the GNU General Public License 
-// as published by the Free Software Foundation; version 2 of the License.
-// Gurux Device Framework is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of 
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. 
-// See the GNU General Public License for more details.
+// Commercial licensing: https://www.gurux.fi/
 //
-// More information of Gurux products: http://www.gurux.org
-//
-// This code is licensed under the GNU General Public License v2. 
-// Full text may be retrieved at http://www.gnu.org/licenses/gpl-2.0.txt
-//---------------------------------------------------------------------------
+// SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
+// --------------------------------------------------------------------------
 
 package gurux.sms.example.java;
 
@@ -59,132 +52,142 @@ import gurux.sms.enums.NetworkState;
 public class GuruxSmsExampleJava extends javax.swing.JFrame
         implements IGXMediaListener, ActionListener {
     /**
-     * 
+     * Serialization identifier retained for compatibility with existing saved objects.
      */
     private static final long serialVersionUID = 1L;
-    Timer MessageTimer;
-    Timer StatusTimer;
+    /**
+     * Swing timer used to refresh message statistics on the event dispatch thread.
+     */
+    Timer messageTimer;
+    /**
+     * Swing timer used to refresh modem status on the event dispatch thread.
+     */
+    Timer statusTimer;
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void onError(Object sender, Exception ex) {
-        try {
-            sms.close();
-            JOptionPane.showMessageDialog(this, ex.getMessage());
-        } catch (Exception Ex) {
-            JOptionPane.showMessageDialog(this, Ex.getMessage());
-        }
+        sms.closeAsync();
+        support.error(ex);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void onReceived(Object sender, ReceiveEventArgs e) {
-        try {
-            DefaultListModel<String> m =
-                    (DefaultListModel<String>) ReceivedTB.getModel();
-            GXSMSMessage msg = (GXSMSMessage) e.getData();
-            m.add(m.size(), msg.toString());
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage());
-        }
+        support.ui(() -> {
+            try {
+                DefaultListModel<String> m =
+                        (DefaultListModel<String>) receivedTB.getModel();
+                GXSMSMessage msg = (GXSMSMessage) e.getData();
+                m.add(m.size(), msg.toString());
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this, ex.getMessage());
+            }
+        });
     }
 
     /*
      * Read statistics.
      */
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void actionPerformed(ActionEvent e) {
-        if (e.getSource() == StatusTimer) {
-            GXSMSSignalQualityInfo si = sms.getSignalQuality();
-            GXSMSBatteryInfo bi = sms.getBatteryCharge();
-            RSSI.setText("RSSI: " + String.valueOf(si.getRssi()));
-            BER.setText("BER: " + String.valueOf(si.getBer()));
-            Battery.setText(
-                    "Battery: " + String.valueOf(bi.getBatteryCapacity()));
-            Power.setText("Power: "
-                    + String.valueOf(bi.getAveragePowerConsumption()));
-            NetworkState state = sms.getNetworkState();
-            switch (state) {
-            case NOT_REGISTERED:
-                Network.setText("Network: Not Registered");
-                break;
-            case HOME:
-                Network.setText("Network: Home");
-                break;
-            case SEARCHING:
-                Network.setText("Network: Searching");
-                break;
-            case DENIED:
-                Network.setText("Network: Denied");
-                break;
-            case UNKNOWN:
-                Network.setText("Network: Unknown");
-                break;
-            case ROAMING:
-                Network.setText("Network: Roaming");
-                break;
-
-            }
-        } else if (e.getSource() == MessageTimer) {
-            this.ReceivedStat
-                    .setText(String.valueOf(sms.getMessagesReceived()));
-            this.SentStat.setText(String.valueOf(sms.getMessagesSent()));
+        if (e.getSource() == statusTimer) {
+            if (statusPending) { return; }
+            statusPending = true;
+            support.observe(sms.getSignalQualityAsync()
+                    .thenCombine(sms.getBatteryChargeAsync(), (signal, charge) -> new Object[] { signal, charge })
+                    .thenCombine(sms.getNetworkStateAsync(), (pair, state) -> new Object[] { pair[0], pair[1], state })
+                    .thenAcceptAsync(values -> {
+                if (sms.isOpen()) {
+                    GXSMSSignalQualityInfo signal = (GXSMSSignalQualityInfo) values[0];
+                    GXSMSBatteryInfo charge = (GXSMSBatteryInfo) values[1];
+                    rssi.setText(GXExampleSupport.message("Signal", signal.getRssi()));
+                    ber.setText(GXExampleSupport.message("BitError", signal.getBer()));
+                    battery.setText(GXExampleSupport.message("Battery", charge.getBatteryCapacity()));
+                    power.setText(GXExampleSupport.message("Power", charge.getAveragePowerConsumption()));
+                    network.setText(GXExampleSupport.message("Network" + ((NetworkState) values[2]).name()));
+                }
+            }, javax.swing.SwingUtilities::invokeLater), () -> statusPending = false);
+        } else if (e.getSource() == messageTimer) {
+            receivedStat.setText(java.text.NumberFormat.getIntegerInstance().format(sms.getMessagesReceived()));
+            sentStat.setText(java.text.NumberFormat.getIntegerInstance().format(sms.getMessagesSent()));
             sms.resetMessageCounters();
-        } else {
-            return;
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void onMediaStateChange(Object sender, MediaStateEventArgs e) {
-        try {
-            boolean IsOpen = e.getState() == MediaState.OPEN;
-            // OpenBtm
-            OpenBtn.setEnabled(!IsOpen);
-            // Close Btn.
-            CloseBtn.setEnabled(IsOpen);
-            // Send Btn.
-            SendBtn.setEnabled(IsOpen);
-            // Read Btn.
-            ReadBtn.setEnabled(IsOpen);
-            // Delete Btn.
-            DeleteBtn.setEnabled(IsOpen);
-            // Info Btn.
-            InfoBtn.setEnabled(IsOpen);
-            SendTB.setEnabled(IsOpen);
+        support.ui(() -> {
+            try {
+                boolean isOpen = e.getState() == MediaState.OPEN;
+                // OpenBtm
+                openBtn.setEnabled(!isOpen);
+                // Close Btn.
+                closeBtn.setEnabled(isOpen);
+                // Send Btn.
+                sendBtn.setEnabled(isOpen);
+                // Read Btn.
+                readBtn.setEnabled(isOpen);
+                // Delete Btn.
+                deleteBtn.setEnabled(isOpen);
+                // Info Btn.
+                infoBtn.setEnabled(isOpen);
+                sendTB.setEnabled(isOpen);
 
-            if (IsOpen) {
-                StatusTimer = new Timer(10000, this);
-                StatusTimer.setInitialDelay(1000);
-                StatusTimer.start();
-                MessageTimer = new Timer(60000, this);
-                MessageTimer.setInitialDelay(1000);
-                MessageTimer.start();
-            } else {
-                if (StatusTimer != null) {
-                    StatusTimer.stop();
-                    StatusTimer = null;
+                if (isOpen) {
+                    statusTimer = new Timer(10000, this);
+                    statusTimer.setInitialDelay(1000);
+                    statusTimer.start();
+                    messageTimer = new Timer(60000, this);
+                    messageTimer.setInitialDelay(1000);
+                    messageTimer.start();
+                } else {
+                    if (statusTimer != null) {
+                        statusTimer.stop();
+                        statusTimer = null;
+                    }
+                    if (messageTimer != null) {
+                        messageTimer.stop();
+                        messageTimer = null;
+                    }
                 }
-                if (MessageTimer != null) {
-                    MessageTimer.stop();
-                    MessageTimer = null;
-                }
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this, ex.getMessage());
             }
-        } catch (Exception Ex) {
-            JOptionPane.showMessageDialog(this, Ex.getMessage());
-        }
+        });
     }
 
     // We do not use trace at the moment.
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void onTrace(Object sender, TraceEventArgs e) {
 
     }
 
     // We do not need notify if property is changed.
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public void onPropertyChanged(Object sender, PropertyChangedEventArgs e) {
 
     }
 
+    /**
+     * Transport owned by this example and released when the example closes.
+     */
     gurux.sms.GXSMS sms = new gurux.sms.GXSMS();
 
     /**
@@ -194,128 +197,161 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
         initComponents();
         sms.addListener(this);
         DefaultListModel<String> listModel = new DefaultListModel<String>();
-        ReceivedTB.setModel(listModel);
+        receivedTB.setModel(listModel);
         DefaultListModel<String> m =
-                (DefaultListModel<String>) ReceivedTB.getModel();
+                (DefaultListModel<String>) receivedTB.getModel();
         m.clear();
         onMediaStateChange(sms, new MediaStateEventArgs(MediaState.CLOSED));
     }
 
+    /**
+     * Creates and arranges the window controls and registers their action listeners.
+     */
     private void initComponents() {
 
         jLabel1 = new javax.swing.JLabel();
-        OpenBtn = new javax.swing.JButton();
-        SendTB = new javax.swing.JTextField();
+        openBtn = new javax.swing.JButton();
+        sendTB = new javax.swing.JTextField();
         jLabel2 = new javax.swing.JLabel();
         jScrollPane1 = new javax.swing.JScrollPane();
-        ReceivedTB = new javax.swing.JList<String>();
-        CloseBtn = new javax.swing.JButton();
-        PropertiesBtn = new javax.swing.JButton();
-        SendBtn = new javax.swing.JButton();
-        ReadBtn = new javax.swing.JButton();
-        DeleteBtn = new javax.swing.JButton();
-        InfoBtn = new javax.swing.JButton();
+        receivedTB = new javax.swing.JList<String>();
+        closeBtn = new javax.swing.JButton();
+        propertiesBtn = new javax.swing.JButton();
+        sendBtn = new javax.swing.JButton();
+        readBtn = new javax.swing.JButton();
+        deleteBtn = new javax.swing.JButton();
+        infoBtn = new javax.swing.JButton();
         jLabel3 = new javax.swing.JLabel();
-        SentStat = new javax.swing.JLabel();
-        ReceivedStat = new javax.swing.JLabel();
+        sentStat = new javax.swing.JLabel();
+        receivedStat = new javax.swing.JLabel();
         jLabel4 = new javax.swing.JLabel();
-        RSSI = new javax.swing.JLabel();
-        BER = new javax.swing.JLabel();
-        Battery = new javax.swing.JLabel();
-        Power = new javax.swing.JLabel();
-        Network = new javax.swing.JLabel();
+        rssi = new javax.swing.JLabel();
+        ber = new javax.swing.JLabel();
+        battery = new javax.swing.JLabel();
+        power = new javax.swing.JLabel();
+        network = new javax.swing.JLabel();
 
-        setDefaultCloseOperation(javax.swing.WindowConstants.EXIT_ON_CLOSE);
+        setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
 
-        jLabel1.setText("Received:");
+        jLabel1.setText(GXExampleSupport.message("LabelReceived"));
 
-        OpenBtn.setText("Open");
-        OpenBtn.setName("OpenBtn"); // NOI18N
-        OpenBtn.addActionListener(new java.awt.event.ActionListener() {
+        openBtn.setText(GXExampleSupport.message("LabelOpen"));
+        openBtn.setName("openBtn"); // NOI18N
+        openBtn.addActionListener(new java.awt.event.ActionListener() {
+            /**
+             * {@inheritDoc}
+             */
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                OpenBtnActionPerformed(evt);
+                openBtnActionPerformed(evt);
             }
         });
 
-        jLabel2.setText("Send:");
+        jLabel2.setText(GXExampleSupport.message("LabelSend"));
 
-        ReceivedTB.setModel(new javax.swing.AbstractListModel<String>() {
+        receivedTB.setModel(new javax.swing.AbstractListModel<String>() {
             /**
-             * 
+             * Serialization identifier retained for compatibility with existing saved objects.
              */
             private static final long serialVersionUID = 1L;
+            /**
+             * Initial empty list data used before the received message model is installed.
+             */
             String[] strings = new String[0];
 
+            /**
+             * {@inheritDoc}
+             */
             public int getSize() {
                 return strings.length;
             }
 
+            /**
+             * {@inheritDoc}
+             */
             public String getElementAt(int i) {
                 return strings[i];
             }
         });
-        jScrollPane1.setViewportView(ReceivedTB);
+        jScrollPane1.setViewportView(receivedTB);
 
-        CloseBtn.setText("Close");
-        CloseBtn.setName(""); // NOI18N
-        CloseBtn.addActionListener(new java.awt.event.ActionListener() {
+        closeBtn.setText(GXExampleSupport.message("LabelClose"));
+        closeBtn.setName(""); // NOI18N
+        closeBtn.addActionListener(new java.awt.event.ActionListener() {
+            /**
+             * {@inheritDoc}
+             */
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                CloseBtnActionPerformed(evt);
+                closeBtnActionPerformed(evt);
             }
         });
 
-        PropertiesBtn.setText("Properties");
-        PropertiesBtn.addActionListener(new java.awt.event.ActionListener() {
+        propertiesBtn.setText(GXExampleSupport.message("LabelProperties"));
+        propertiesBtn.addActionListener(new java.awt.event.ActionListener() {
+            /**
+             * {@inheritDoc}
+             */
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                PropertiesBtnActionPerformed(evt);
+                propertiesBtnActionPerformed(evt);
             }
         });
 
-        SendBtn.setText("Send");
-        SendBtn.addActionListener(new java.awt.event.ActionListener() {
+        sendBtn.setText(GXExampleSupport.message("LabelSend"));
+        sendBtn.addActionListener(new java.awt.event.ActionListener() {
+            /**
+             * {@inheritDoc}
+             */
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                SendBtnActionPerformed(evt);
+                sendBtnActionPerformed(evt);
             }
         });
 
-        ReadBtn.setText("Read");
-        ReadBtn.addActionListener(new java.awt.event.ActionListener() {
+        readBtn.setText(GXExampleSupport.message("LabelRead"));
+        readBtn.addActionListener(new java.awt.event.ActionListener() {
+            /**
+             * {@inheritDoc}
+             */
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                ReadBtnActionPerformed(evt);
+                readBtnActionPerformed(evt);
             }
         });
 
-        DeleteBtn.setText("Delete");
-        DeleteBtn.addActionListener(new java.awt.event.ActionListener() {
+        deleteBtn.setText(GXExampleSupport.message("LabelDelete"));
+        deleteBtn.addActionListener(new java.awt.event.ActionListener() {
+            /**
+             * {@inheritDoc}
+             */
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                DeleteBtnActionPerformed(evt);
+                deleteBtnActionPerformed(evt);
             }
         });
 
-        InfoBtn.setText("Info");
-        InfoBtn.addActionListener(new java.awt.event.ActionListener() {
+        infoBtn.setText(GXExampleSupport.message("LabelInfo"));
+        infoBtn.addActionListener(new java.awt.event.ActionListener() {
+            /**
+             * {@inheritDoc}
+             */
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                InfoBtnActionPerformed(evt);
+                infoBtnActionPerformed(evt);
             }
         });
 
-        jLabel3.setText("Message statistics in last minute");
+        jLabel3.setText(GXExampleSupport.message("LabelMessagestatisticsinlastminute"));
 
-        SentStat.setText("Sent:");
+        sentStat.setText(GXExampleSupport.message("LabelSent"));
 
-        ReceivedStat.setText("Received:");
+        receivedStat.setText(GXExampleSupport.message("LabelReceived"));
 
-        jLabel4.setText("Modem Status:");
+        jLabel4.setText(GXExampleSupport.message("LabelModemStatus"));
 
-        RSSI.setText("RSSI");
+        rssi.setText(GXExampleSupport.message("Labelrssi"));
 
-        BER.setText("BER");
+        ber.setText(GXExampleSupport.message("Labelber"));
 
-        Battery.setText("Battery:");
+        battery.setText(GXExampleSupport.message("Labelbattery"));
 
-        Power.setText("Power");
+        power.setText(GXExampleSupport.message("Labelpower"));
 
-        Network.setText("Network");
+        network.setText(GXExampleSupport.message("Labelnetwork"));
 
         javax.swing.GroupLayout layout =
                 new javax.swing.GroupLayout(getContentPane());
@@ -331,14 +367,14 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                                                 javax.swing.LayoutStyle.ComponentPlacement.RELATED,
                                                 javax.swing.GroupLayout.DEFAULT_SIZE,
                                                 Short.MAX_VALUE)
-                                        .addComponent(SendBtn))
+                                        .addComponent(sendBtn))
                                 .addGroup(layout.createSequentialGroup()
                                         .addGroup(layout
                                                 .createParallelGroup(
                                                         javax.swing.GroupLayout.Alignment.TRAILING)
                                                 .addGroup(layout
                                                         .createSequentialGroup()
-                                                        .addComponent(SendTB)
+                                                        .addComponent(sendTB)
                                                         .addGap(24, 24, 24))
                                                 .addComponent(jScrollPane1,
                                                         javax.swing.GroupLayout.DEFAULT_SIZE,
@@ -356,12 +392,12 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                                                                                         .addGroup(
                                                                                                 layout.createSequentialGroup()
                                                                                                         .addComponent(
-                                                                                                                SentStat)
+                                                                                                                sentStat)
                                                                                                         .addGap(77,
                                                                                                                 77,
                                                                                                                 77)
                                                                                                         .addComponent(
-                                                                                                                ReceivedStat))
+                                                                                                                receivedStat))
                                                                                         .addComponent(
                                                                                                 jLabel3))
                                                                         .addGroup(
@@ -379,22 +415,22 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                                         .addGroup(layout
                                                 .createParallelGroup(
                                                         javax.swing.GroupLayout.Alignment.LEADING)
-                                                .addComponent(ReadBtn,
+                                                .addComponent(readBtn,
                                                         javax.swing.GroupLayout.Alignment.TRAILING)
-                                                .addComponent(DeleteBtn,
+                                                .addComponent(deleteBtn,
                                                         javax.swing.GroupLayout.Alignment.TRAILING)
-                                                .addComponent(InfoBtn,
+                                                .addComponent(infoBtn,
                                                         javax.swing.GroupLayout.Alignment.TRAILING)
-                                                .addComponent(PropertiesBtn,
+                                                .addComponent(propertiesBtn,
                                                         javax.swing.GroupLayout.Alignment.TRAILING)
                                                 .addGroup(
                                                         javax.swing.GroupLayout.Alignment.TRAILING,
                                                         layout.createParallelGroup(
                                                                 javax.swing.GroupLayout.Alignment.LEADING)
                                                                 .addComponent(
-                                                                        OpenBtn)
+                                                                        openBtn)
                                                                 .addComponent(
-                                                                        CloseBtn))))
+                                                                        closeBtn))))
                                 .addGroup(layout.createSequentialGroup()
                                         .addGroup(layout
                                                 .createParallelGroup(
@@ -407,12 +443,12 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                                                                         javax.swing.GroupLayout.Alignment.LEADING,
                                                                         false)
                                                                 .addComponent(
-                                                                        RSSI,
+                                                                        rssi,
                                                                         javax.swing.GroupLayout.DEFAULT_SIZE,
                                                                         javax.swing.GroupLayout.DEFAULT_SIZE,
                                                                         Short.MAX_VALUE)
                                                                 .addComponent(
-                                                                        BER,
+                                                                        ber,
                                                                         javax.swing.GroupLayout.DEFAULT_SIZE,
                                                                         javax.swing.GroupLayout.DEFAULT_SIZE,
                                                                         Short.MAX_VALUE))
@@ -421,16 +457,16 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                                                                 .createParallelGroup(
                                                                         javax.swing.GroupLayout.Alignment.LEADING)
                                                                 .addComponent(
-                                                                        Power)
+                                                                        power)
                                                                 .addGroup(
                                                                         layout.createSequentialGroup()
                                                                                 .addComponent(
-                                                                                        Battery)
+                                                                                        battery)
                                                                                 .addGap(80,
                                                                                         80,
                                                                                         80)
                                                                                 .addComponent(
-                                                                                        Network)))))
+                                                                                        network)))))
                                         .addGap(0, 0, Short.MAX_VALUE)))
                         .addContainerGap()));
         layout.setVerticalGroup(layout
@@ -443,17 +479,17 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                                         .addComponent(jLabel2)
                                         .addPreferredGap(
                                                 javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                                        .addComponent(SendTB,
+                                        .addComponent(sendTB,
                                                 javax.swing.GroupLayout.PREFERRED_SIZE,
                                                 52,
                                                 javax.swing.GroupLayout.PREFERRED_SIZE)
                                         .addGap(9, 9, 9))
                                 .addGroup(layout.createSequentialGroup()
-                                        .addComponent(OpenBtn).addGap(5, 5, 5)
-                                        .addComponent(CloseBtn)
+                                        .addComponent(openBtn).addGap(5, 5, 5)
+                                        .addComponent(closeBtn)
                                         .addPreferredGap(
                                                 javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                                        .addComponent(PropertiesBtn)
+                                        .addComponent(propertiesBtn)
                                         .addPreferredGap(
                                                 javax.swing.LayoutStyle.ComponentPlacement.RELATED)))
                         .addGroup(layout
@@ -461,7 +497,7 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                                         javax.swing.GroupLayout.Alignment.LEADING)
                                 .addComponent(jLabel1,
                                         javax.swing.GroupLayout.Alignment.TRAILING)
-                                .addComponent(SendBtn,
+                                .addComponent(sendBtn,
                                         javax.swing.GroupLayout.Alignment.TRAILING))
                         .addPreferredGap(
                                 javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
@@ -480,16 +516,16 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                                         .addGroup(layout
                                                 .createParallelGroup(
                                                         javax.swing.GroupLayout.Alignment.BASELINE)
-                                                .addComponent(SentStat)
-                                                .addComponent(ReceivedStat)))
+                                                .addComponent(sentStat)
+                                                .addComponent(receivedStat)))
                                 .addGroup(layout.createSequentialGroup()
-                                        .addComponent(ReadBtn)
+                                        .addComponent(readBtn)
                                         .addPreferredGap(
                                                 javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                                        .addComponent(DeleteBtn)
+                                        .addComponent(deleteBtn)
                                         .addPreferredGap(
                                                 javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                                        .addComponent(InfoBtn)))
+                                        .addComponent(infoBtn)))
                         .addPreferredGap(
                                 javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
                         .addComponent(jLabel4)
@@ -498,14 +534,14 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
                         .addGroup(layout
                                 .createParallelGroup(
                                         javax.swing.GroupLayout.Alignment.BASELINE)
-                                .addComponent(RSSI).addComponent(Battery)
-                                .addComponent(Network))
+                                .addComponent(rssi).addComponent(battery)
+                                .addComponent(network))
                         .addPreferredGap(
                                 javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                         .addGroup(layout
                                 .createParallelGroup(
                                         javax.swing.GroupLayout.Alignment.BASELINE)
-                                .addComponent(BER).addComponent(Power))
+                                .addComponent(ber).addComponent(power))
                         .addContainerGap(javax.swing.GroupLayout.DEFAULT_SIZE,
                                 Short.MAX_VALUE)));
 
@@ -515,29 +551,37 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
     /*
      * Open Media
      */
-    private void OpenBtnActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_OpenBtnActionPerformed
-        try {
-            sms.open();
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage());
-        }
+    /**
+     * Handles the open action from the window controls.
+     *
+     * @param evt event delivered by the registered source
+     */
+    private void openBtnActionPerformed(java.awt.event.ActionEvent evt) {
+        openBtn.setEnabled(false);
+        support.observe(sms.openAsync(), () -> openBtn.setEnabled(!sms.isOpen()));
     }// GEN-LAST:event_OpenBtnActionPerformed
 
     /*
      * Close Media.
      */
-    private void CloseBtnActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_CloseBtnActionPerformed
-        try {
-            sms.close();
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage());
-        }
+    /**
+     * Handles the close action from the window controls.
+     *
+     * @param evt event delivered by the registered source
+     */
+    private void closeBtnActionPerformed(java.awt.event.ActionEvent evt) {
+        support.observe(sms.closeAsync(), () -> { });
     }// GEN-LAST:event_CloseBtnActionPerformed
 
     /*
      * Show media properties.
      */
-    private void PropertiesBtnActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_PropertiesBtnActionPerformed
+    /**
+     * Handles the properties action from the window controls.
+     *
+     * @param evt event delivered by the registered source
+     */
+    private void propertiesBtnActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_PropertiesBtnActionPerformed
         try {
             sms.properties(this);
         } catch (Exception ex) {
@@ -548,47 +592,56 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
     /*
      * Send new SMS.
      */
-    private void SendBtnActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_SendBtnActionPerformed
-        try {
-            GXSMSMessage msg = new GXSMSMessage();
-            msg.setData(SendTB.getText());
-            sms.send(msg);
-            JOptionPane.showMessageDialog(this, "SMS sent.");
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage());
-        }
+    /**
+     * Handles the send action from the window controls.
+     *
+     * @param evt event delivered by the registered source
+     */
+    private void sendBtnActionPerformed(java.awt.event.ActionEvent evt) {
+        support.observeSend(sms.sendAsync(sendTB.getText().getBytes(java.nio.charset.StandardCharsets.UTF_8), null), () -> {
+            javax.swing.JOptionPane.showMessageDialog(this, GXExampleSupport.message("SmsSent"));
+        });
     }// GEN-LAST:event_SendBtnActionPerformed
 
     /*
      * Read available SMSs.
      */
-    private void ReadBtnActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_ReadBtnActionPerformed
-        try {
-            GXSMSMessage[] messages = sms.read();
-            for (GXSMSMessage it : messages) {
-                onReceived(sms, new ReceiveEventArgs(it, null));
+    /**
+     * Handles the read action from the window controls.
+     *
+     * @param evt event delivered by the registered source
+     */
+    private void readBtnActionPerformed(java.awt.event.ActionEvent evt) {
+        support.observe(sms.readAsync().thenAcceptAsync(messages -> {
+            for (GXSMSMessage message : messages) {
+                onReceived(sms, new ReceiveEventArgs(message, null));
             }
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage());
-        }
+        }, javax.swing.SwingUtilities::invokeLater), () -> { });
     }// GEN-LAST:event_ReadBtnActionPerformed
 
     /*
      * Delete SMSs.
      */
-    private void DeleteBtnActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_DeleteBtnActionPerformed
-        try {
-            if (JOptionPane.showConfirmDialog(null, "Delete all SMS Messages?",
-                    "Delete",
-                    JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
-                sms.deleteAll();
-                JOptionPane.showMessageDialog(null, "All items are deleted.");
-            }
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage());
+    /**
+     * Handles the delete action from the window controls.
+     *
+     * @param evt event delivered by the registered source
+     */
+    private void deleteBtnActionPerformed(java.awt.event.ActionEvent evt) {
+        if (JOptionPane.showConfirmDialog(this, GXExampleSupport.message("ConfirmDelete"),
+                GXExampleSupport.message("Delete"), JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+            support.observe(sms.deleteAllAsync().thenRunAsync(() ->
+                JOptionPane.showMessageDialog(this, GXExampleSupport.message("Deleted")), javax.swing.SwingUtilities::invokeLater), () -> { });
         }
     }// GEN-LAST:event_DeleteBtnActionPerformed
 
+    /**
+     * Joins the supplied values using the given separator, preserving their order.
+     *
+     * @param list values to join in order
+     * @param conjunction separator inserted between values
+     * @return values joined using the supplied separator
+     */
     static public String join(String[] list, String conjunction) {
         StringBuilder sb = new StringBuilder();
         boolean first = true;
@@ -606,17 +659,20 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
     /*
      * Show modem info.
      */
-    private void InfoBtnActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_InfoBtnActionPerformed
-        try {
-            JOptionPane.showMessageDialog(this, join(sms.getInfo(), "\r\n"));
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage());
-        }
+    /**
+     * Handles the info action from the window controls.
+     *
+     * @param evt event delivered by the registered source
+     */
+    private void infoBtnActionPerformed(java.awt.event.ActionEvent evt) {
+        support.observe(sms.getInfoAsync().thenAcceptAsync(info ->
+            JOptionPane.showMessageDialog(this, join(info, "\r\n")), javax.swing.SwingUtilities::invokeLater), () -> { });
     }// GEN-LAST:event_InfoBtnActionPerformed
 
     /**
-     * @param args
-     *            the command line arguments
+     * Starts the example application using the supplied command line options.
+     *
+     * @param args the command line arguments
      */
     public static void main(String args[]) {
         /* Set the Nimbus look and feel */
@@ -657,6 +713,9 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
 
         /* Create and display the form */
         java.awt.EventQueue.invokeLater(new Runnable() {
+            /**
+             * {@inheritDoc}
+             */
             public void run() {
                 new GuruxSmsExampleJava().setVisible(true);
             }
@@ -664,26 +723,105 @@ public class GuruxSmsExampleJava extends javax.swing.JFrame
     }
 
     // Variables declaration - do not modify//GEN-BEGIN:variables
-    private javax.swing.JLabel BER;
-    private javax.swing.JLabel Battery;
-    private javax.swing.JButton CloseBtn;
-    private javax.swing.JButton DeleteBtn;
-    private javax.swing.JButton InfoBtn;
-    private javax.swing.JLabel Network;
-    private javax.swing.JButton OpenBtn;
-    private javax.swing.JLabel Power;
-    private javax.swing.JButton PropertiesBtn;
-    private javax.swing.JLabel RSSI;
-    private javax.swing.JButton ReadBtn;
-    private javax.swing.JLabel ReceivedStat;
-    private javax.swing.JList<String> ReceivedTB;
-    private javax.swing.JButton SendBtn;
-    private javax.swing.JTextField SendTB;
-    private javax.swing.JLabel SentStat;
+    /**
+     * Label displaying ber.
+     */
+    private javax.swing.JLabel ber;
+    /**
+     * Label displaying battery.
+     */
+    private javax.swing.JLabel battery;
+    /**
+     * Button that invokes the close action.
+     */
+    private javax.swing.JButton closeBtn;
+    /**
+     * Button that invokes the delete action.
+     */
+    private javax.swing.JButton deleteBtn;
+    /**
+     * Button that invokes the info action.
+     */
+    private javax.swing.JButton infoBtn;
+    /**
+     * Label displaying network.
+     */
+    private javax.swing.JLabel network;
+    /**
+     * Button that invokes the open action.
+     */
+    private javax.swing.JButton openBtn;
+    /**
+     * Label displaying power.
+     */
+    private javax.swing.JLabel power;
+    /**
+     * Button that invokes the properties action.
+     */
+    private javax.swing.JButton propertiesBtn;
+    /**
+     * Label displaying rssi.
+     */
+    private javax.swing.JLabel rssi;
+    /**
+     * Button that invokes the read action.
+     */
+    private javax.swing.JButton readBtn;
+    /**
+     * Label displaying the number of messages or bytes received during the interval.
+     */
+    private javax.swing.JLabel receivedStat;
+    /**
+     * Received messages displayed in arrival order.
+     */
+    private javax.swing.JList<String> receivedTB;
+    /**
+     * Button that invokes the send action.
+     */
+    private javax.swing.JButton sendBtn;
+    /**
+     * Text entered by the user for the outgoing message.
+     */
+    private javax.swing.JTextField sendTB;
+    /**
+     * Label displaying the number of messages or bytes sent during the interval.
+     */
+    private javax.swing.JLabel sentStat;
+    /**
+     * Label displaying the received data heading.
+     */
     private javax.swing.JLabel jLabel1;
+    /**
+     * Label displaying the outgoing data heading.
+     */
     private javax.swing.JLabel jLabel2;
+    /**
+     * Label displaying the statistics heading.
+     */
     private javax.swing.JLabel jLabel3;
+    /**
+     * Label displaying the modem status heading.
+     */
     private javax.swing.JLabel jLabel4;
+    /**
+     * Scrollable viewport containing the received message list.
+     */
     private javax.swing.JScrollPane jScrollPane1;
     // End of variables declaration//GEN-END:variables
+    /** UI dispatch, message formatting and bounded background modem work owned by this window. */
+    private final GXExampleSupport support = new GXExampleSupport(this);
+    /** Whether a status query is queued or running; accessed only on the event dispatch thread. */
+    private boolean statusPending;
+
+    /**
+     * Releases the transport asynchronously before disposing this window.
+     * UI work is dispatched to the event dispatch thread.
+     */
+    @Override
+    public void dispose() {
+        sms.closeAsync().whenComplete((result, failure) -> support.ui(() -> {
+            support.close();
+            super.dispose();
+        }));
+    }
 }

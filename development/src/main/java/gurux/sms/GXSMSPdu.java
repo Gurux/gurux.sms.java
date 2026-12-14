@@ -1,34 +1,29 @@
-//
 // --------------------------------------------------------------------------
-//  Gurux Ltd
-// 
+// Gurux Ltd
 //
+// Copyright (c) Gurux Ltd.
 //
-// Filename:        $HeadURL$
+// This file is part of Gurux Device Framework.
 //
-// Version:         $Revision$,
-//                  $Date$
-//                  $Author$
+// Commit: $Format:%H$
+// Date:   $Format:%cI$
 //
-// Copyright (c) Gurux Ltd
+// This software is available under either of the following licenses:
 //
-//---------------------------------------------------------------------------
+// 1. GNU General Public License, version 2 only (GPL-2.0-only).
+//    See the LICENSE file included with this distribution.
 //
-//  DESCRIPTION
+// 2. A commercial license granted by Gurux Ltd under a separate written
+//    agreement. Use under this option requires a valid commercial license
+//    and is governed by the terms of that agreement.
 //
-// This file is a part of Gurux Device Framework.
+// If you have not obtained a commercial license from Gurux Ltd,
+// use of this software is governed by GPL-2.0-only.
 //
-// Gurux Device Framework is Open Source software; you can redistribute it
-// and/or modify it under the terms of the GNU General Public License 
-// as published by the Free Software Foundation; version 2 of the License.
-// Gurux Device Framework is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of 
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. 
-// See the GNU General Public License for more details.
+// Commercial licensing: https://www.gurux.fi/
 //
-// This code is licensed under the GNU General Public License v2. 
-// Full text may be retrieved at http://www.gnu.org/licenses/gpl-2.0.txt
-//---------------------------------------------------------------------------
+// SPDX-License-Identifier: GPL-2.0-only OR LicenseRef-Gurux-Commercial
+// --------------------------------------------------------------------------
 
 package gurux.sms;
 
@@ -39,7 +34,7 @@ import gurux.sms.enums.MessageCodeType;
 
 /**
  * This class is used to handle SMS PDU.
- * 
+ *
  * @author Gurux Lts.
  *
  */
@@ -57,14 +52,15 @@ final class GXSMSPdu {
      */
     static final String ERROR = "ERROR:";
 
+
+    // CHECKSTYLE:OFF
     /**
      * Code integer.
-     * 
+     *
      * @param value
      *            Integer value.
      * @return Value as coded string.
      */
-    // CHECKSTYLE:OFF
     private static String codeInteger(final int value) {
         char[] tmp = new char[2];
         int b = ((byte) (value >> 4));
@@ -77,7 +73,7 @@ final class GXSMSPdu {
 
     /**
      * Code string.
-     * 
+     *
      * @param data
      *            String value.
      * @return Value as coded string.
@@ -91,14 +87,15 @@ final class GXSMSPdu {
         return sb.toString();
     }
 
+
+    // CHECKSTYLE:OFF
     /**
      * Convert SMS char to 7 bit char.
-     * 
+     *
      * @param ch
      *            Character to convert.
      * @return ASCII char as 7 bit.
      */
-    // CHECKSTYLE:OFF
     private static int asciiToSMS(final int ch) {
         int value;
         switch (ch) {
@@ -265,14 +262,15 @@ final class GXSMSPdu {
     }
 
     // CHECKSTYLE:ON
+
+    // CHECKSTYLE:OFF
     /**
      * Convert 8 bits data to the 7 bits data.
-     * 
+     *
      * @param data
      *            Coded data.
      * @return Coded PDU.
      */
-    // CHECKSTYLE:OFF
     private static String code7Bit(final String data) {
         if (data == null || data.equals("")) {
             return "";
@@ -313,7 +311,7 @@ final class GXSMSPdu {
 
     /**
      * Code 8 bit string to SMS string.
-     * 
+     *
      * @param data
      *            String to convert.
      * @return SMS string.
@@ -329,14 +327,15 @@ final class GXSMSPdu {
         return sb.toString();
     }
 
+
+    // CHECKSTYLE:OFF
     /**
      * Code string to UNICODE string.
-     * 
+     *
      * @param data
      *            String to convert.
      * @return UNICODE string.
      */
-    // CHECKSTYLE:OFF
     private static String codeUnicode(final String data) {
         if (data == null || data.equals("")) {
             return "";
@@ -352,19 +351,27 @@ final class GXSMSPdu {
     }
     // CHECKSTYLE:ON
 
+
+    // CHECKSTYLE:OFF
     /**
      * Get integer as a Word.
-     * 
+     *
      * @param data
      *            SMS string.
      * @param index
      *            Character index.
      * @return Encoded integer value.
      */
-    // CHECKSTYLE:OFF
+    /**
+     * Returns integer.
+     *
+     * @param data data
+     * @param index index
+     * @return integer.
+     */
     private static int getInteger(final String data, final int index) {
         if (data.length() < 2) {
-            throw new IllegalArgumentException("Invalid data");
+            throw new IllegalArgumentException(GXMessages.get("InvalidData"));
         }
         int c = data.charAt(index);
         int value = ((c > '9' ? (c > 'Z' ? (c - 'a' + 10) : (c - 'A' + 10))
@@ -378,7 +385,7 @@ final class GXSMSPdu {
 
     /**
      * Get encoded string.
-     * 
+     *
      * @param data
      *            Encoded string.
      * @param index
@@ -392,7 +399,7 @@ final class GXSMSPdu {
     private static String getString(final String data, final int index,
             final int length, final boolean swap) {
         if (data.length() < 0) {
-            throw new IllegalArgumentException("Invalid data");
+            throw new IllegalArgumentException(GXMessages.get("InvalidData"));
         }
         if (swap) {
             char[] bytes = new char[length];
@@ -405,9 +412,11 @@ final class GXSMSPdu {
         return data.substring(index, index + length);
     }
 
+
+    // CHECKSTYLE:OFF
     /**
      * Code SMS.
-     * 
+     *
      * @param receiver
      *            SMS receiver.
      * @param message
@@ -416,16 +425,15 @@ final class GXSMSPdu {
      *            Code type.
      * @return Coded SMS message.
      */
-    // CHECKSTYLE:OFF
     public static String code(final String receiver, final String message,
             final MessageCodeType type) {
         String receiver2 = receiver;
         if (receiver2 == null || receiver2.equals("")) {
-            throw new IllegalArgumentException("Receiver is invalid.");
+            throw new IllegalArgumentException(GXMessages.get("InvalidReceiver"));
         }
         receiver2 = receiver2.trim();
         if (receiver2.length() == 0) {
-            throw new IllegalArgumentException("Receiver is invalid.");
+            throw new IllegalArgumentException(GXMessages.get("InvalidReceiver"));
         }
         // Length of SMSC information. Here the length is 0, which means that
         // the SMSC stored in the phone should be used.
@@ -479,7 +487,7 @@ final class GXSMSPdu {
             data += codeInteger(0x08);
             msg = codeUnicode(message);
         } else {
-            throw new IllegalArgumentException("Unknown message code type.");
+            throw new IllegalArgumentException(GXMessages.get("UnknownMessageCode"));
         }
         // TP-Validity-Period. "AA" means 4 days. Note: This OCTET is optional,
         // see bits 4 and 3 of the first OCTET
@@ -494,16 +502,17 @@ final class GXSMSPdu {
     }
     // CHECKSTYLE:ON
 
+
+    // CHECKSTYLE:OFF
     /**
      * Convert SMS char to UNICODE char.
-     * 
+     *
      * @param value
      *            SMS character.
      * @param escch
      *            is ESCCH character.
      * @return Coded character.
      */
-    // CHECKSTYLE:OFF
     private static int smsToASCII(final int value, final boolean[] escch) {
         int ch = value;
         if (escch[0]) {
@@ -680,14 +689,15 @@ final class GXSMSPdu {
     }
     // CHECKSTYLE:ON
 
+
+    // CHECKSTYLE:OFF
     /**
      * Convert 7 bits data to the 8 bits data.
-     * 
+     *
      * @param data
      *            7 bit data.
      * @return Coded string.
      */
-    // CHECKSTYLE:OFF
     private static String decode7Bit(final String data) {
         int[] bytes = new int[data.length() / 2];
         // Convert data to the byte array.
@@ -735,7 +745,7 @@ final class GXSMSPdu {
 
     /**
      * Convert hex string to string data.
-     * 
+     *
      * @param data
      *            Hex string to code.
      * @return String data.
@@ -748,14 +758,15 @@ final class GXSMSPdu {
         return sb.toString();
     }
 
+
+    // CHECKSTYLE:OFF
     /**
      * Decode UNICODE data.
-     * 
+     *
      * @param data
      *            UNICODE string.
      * @return Decoded string.
      */
-    // CHECKSTYLE:OFF
     private static String decodeUnicode(final String data) {
         StringBuilder sb = new StringBuilder();
         for (int pos = 0; pos != data.length(); pos += 4) {
@@ -767,18 +778,19 @@ final class GXSMSPdu {
     }
     // CHECKSTYLE:ON
 
+
+    // CHECKSTYLE:OFF
     /**
      * Encode string to SMS message.
-     * 
+     *
      * @param data
      *            String to encode.
      * @param msg
      *            SMS message where data is filled.
      */
-    // CHECKSTYLE:OFF
     static void encode(final String data, final GXSMSMessage msg) {
         if (data.length() < 1) {
-            throw new IllegalArgumentException("Invalid data.");
+            throw new IllegalArgumentException(GXMessages.get("InvalidData"));
         }
         int index = 0;
         // Service Center Number length
@@ -791,7 +803,7 @@ final class GXSMSPdu {
         if (servCenterlen > 0) {
             int sz = 2 * servCenterlen - 1;
             if (data.length() < index + sz) {
-                throw new IllegalArgumentException("Invalid data.");
+                throw new IllegalArgumentException(GXMessages.get("InvalidData"));
             }
             String serviceCenterNumber = data.substring(index, index + sz);
             // If international format.
@@ -873,7 +885,7 @@ final class GXSMSPdu {
             // (see GSM 03.38).
             msg.setData(decodeUnicode(buff));
         } else {
-            throw new IllegalArgumentException("Invalid data coding scheme");
+            throw new IllegalArgumentException(GXMessages.get("InvalidCodingScheme"));
         }
     }
     // CHECKSTYLE:ON
