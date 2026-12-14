@@ -231,3 +231,5 @@ gurux.sms.example.java/dependency-reduced-pom.xml
 /development/src/test/
 /.github/scripts/test-*.ps1
 gurux.sms.example.java/.project
+gurux.sms.example.java/.project
+gurux.sms.example.java/.classpath
